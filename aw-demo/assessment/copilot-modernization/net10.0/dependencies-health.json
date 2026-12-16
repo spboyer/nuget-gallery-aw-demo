@@ -1,0 +1,924 @@
+{
+  "packageGovernance": {
+    "totalDistinctPackages": 22,
+    "totalVersionDriftInstances": 0,
+    "targetFramework": "net10.0",
+    "packages": [
+      {
+        "name": "Castle.Core",
+        "totalProjectCount": 1,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "5.1.1",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "5.1.1",
+            "projects": [
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "MicroBuild.Core",
+        "totalProjectCount": 2,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "0.3.0",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "0.3.0",
+            "projects": [
+              "NuGet.Services.Status",
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "Microsoft.Build.Tasks.Git",
+        "totalProjectCount": 2,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "8.0.0",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "8.0.0",
+            "projects": [
+              "NuGet.Services.Status",
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "Microsoft.CodeAnalysis.NetAnalyzers",
+        "totalProjectCount": 2,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "8.0.0",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "8.0.0",
+            "projects": [
+              "NuGet.Services.Status",
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "Microsoft.SourceLink.Common",
+        "totalProjectCount": 2,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "8.0.0",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "8.0.0",
+            "projects": [
+              "NuGet.Services.Status",
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "Microsoft.SourceLink.GitHub",
+        "totalProjectCount": 2,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "8.0.0",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "8.0.0",
+            "projects": [
+              "NuGet.Services.Status",
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "Microsoft.TestPlatform.ObjectModel",
+        "totalProjectCount": 1,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "17.10.0",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "17.10.0",
+            "projects": [
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "Moq",
+        "totalProjectCount": 1,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "4.20.70",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "4.20.70",
+            "projects": [
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "Newtonsoft.Json",
+        "totalProjectCount": 2,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "13.0.4",
+        "isCompatible": true,
+        "description": "NuGet package upgrade is recommended",
+        "versions": [
+          {
+            "version": "13.0.3",
+            "projects": [
+              "NuGet.Services.Status",
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": false
+          }
+        ],
+        "upgrade": {
+          "newVersion": "13.0.4"
+        }
+      },
+      {
+        "name": "PolySharp",
+        "totalProjectCount": 2,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "1.15.0",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "1.15.0",
+            "projects": [
+              "NuGet.Services.Status",
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "System.Collections.Immutable",
+        "totalProjectCount": 1,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "1.5.0",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "1.5.0",
+            "projects": [
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "System.Reflection.Metadata",
+        "totalProjectCount": 1,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "1.6.0",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "1.6.0",
+            "projects": [
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "System.Runtime.CompilerServices.Unsafe",
+        "totalProjectCount": 1,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "4.5.3",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "4.5.3",
+            "projects": [
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "System.Threading.Tasks.Extensions",
+        "totalProjectCount": 1,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "4.5.4",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "4.5.4",
+            "projects": [
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "xunit",
+        "totalProjectCount": 1,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "2.9.0",
+        "isCompatible": false,
+        "description": "NuGet package is deprecated",
+        "versions": [
+          {
+            "version": "2.9.0",
+            "projects": [
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "xunit.abstractions",
+        "totalProjectCount": 1,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "2.0.3",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "2.0.3",
+            "projects": [
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "xunit.analyzers",
+        "totalProjectCount": 1,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "1.15.0",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "1.15.0",
+            "projects": [
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "xunit.assert",
+        "totalProjectCount": 1,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "2.9.0",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "2.9.0",
+            "projects": [
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "xunit.core",
+        "totalProjectCount": 1,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "2.9.0",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "2.9.0",
+            "projects": [
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "xunit.extensibility.core",
+        "totalProjectCount": 1,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "2.9.0",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "2.9.0",
+            "projects": [
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "xunit.extensibility.execution",
+        "totalProjectCount": 1,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "2.9.0",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "2.9.0",
+            "projects": [
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      },
+      {
+        "name": "xunit.runner.visualstudio",
+        "totalProjectCount": 1,
+        "distinctVersionCount": 1,
+        "recommendedVersion": "2.8.2",
+        "isCompatible": true,
+        "description": "",
+        "versions": [
+          {
+            "version": "2.8.2",
+            "projects": [
+              "NuGet.Services.Status.Tests"
+            ],
+            "isRecommended": true
+          }
+        ]
+      }
+    ]
+  },
+  "projects": [
+    {
+      "name": "NuGet.Services.Status",
+      "path": "src\\NuGet.Services.Status\\NuGet.Services.Status.csproj",
+      "isSdk": true,
+      "currentFrameworks": [
+        "net472",
+        "netstandard2.0"
+      ],
+      "targetFramework": "net10.0",
+      "dependencies": {
+        "packages": [
+          {
+            "name": "MicroBuild.Core",
+            "version": "0.3.0",
+            "isTransitive": false,
+            "isGlobal": false,
+            "isImplicit": false,
+            "definedIn": [
+              {
+                "path": "Directory.Build.targets"
+              }
+            ],
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": ""
+          },
+          {
+            "name": "Microsoft.Build.Tasks.Git",
+            "version": "8.0.0",
+            "isTransitive": true,
+            "isGlobal": false,
+            "isImplicit": false,
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": "",
+            "transitiveChain": [
+              "Microsoft.SourceLink.GitHub \u003E Microsoft.Build.Tasks.Git"
+            ]
+          },
+          {
+            "name": "Microsoft.CodeAnalysis.NetAnalyzers",
+            "version": "8.0.0",
+            "isTransitive": false,
+            "isGlobal": false,
+            "isImplicit": false,
+            "definedIn": [
+              {
+                "path": "Directory.Build.targets"
+              }
+            ],
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": ""
+          },
+          {
+            "name": "Microsoft.SourceLink.Common",
+            "version": "8.0.0",
+            "isTransitive": true,
+            "isGlobal": false,
+            "isImplicit": false,
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": "",
+            "transitiveChain": [
+              "Microsoft.SourceLink.GitHub \u003E Microsoft.SourceLink.Common"
+            ]
+          },
+          {
+            "name": "Microsoft.SourceLink.GitHub",
+            "version": "8.0.0",
+            "isTransitive": false,
+            "isGlobal": false,
+            "isImplicit": false,
+            "definedIn": [
+              {
+                "path": "Directory.Build.targets"
+              }
+            ],
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": ""
+          },
+          {
+            "name": "Newtonsoft.Json",
+            "version": "13.0.3",
+            "isTransitive": false,
+            "isGlobal": false,
+            "isImplicit": false,
+            "definedIn": [
+              {
+                "path": "src\\NuGet.Services.Status\\NuGet.Services.Status.csproj"
+              }
+            ],
+            "description": "NuGet package upgrade is recommended",
+            "compatibility": "valid",
+            "recommendedVersion": "13.0.4",
+            "upgrade": {
+              "newVersion": "13.0.4"
+            }
+          },
+          {
+            "name": "PolySharp",
+            "version": "1.15.0",
+            "isTransitive": false,
+            "isGlobal": true,
+            "isImplicit": false,
+            "definedIn": [
+              {
+                "path": "Directory.Packages.props"
+              }
+            ],
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": ""
+          }
+        ],
+        "assemblies": [],
+        "projectReferences": [],
+        "frameworkReferences": []
+      },
+      "imports": [
+        {
+          "path": "Directory.Packages.props",
+          "isLocal": true
+        },
+        {
+          "path": "Directory.Build.targets",
+          "isLocal": true
+        },
+        {
+          "path": "sign.thirdparty.props",
+          "isLocal": true
+        },
+        {
+          "path": "build\\sign.targets",
+          "isLocal": true
+        },
+        {
+          "path": "build\\sign.microbuild.targets",
+          "isLocal": true
+        },
+        {
+          "path": "build\\FindDuplicateFiles.targets",
+          "isLocal": true
+        }
+      ]
+    },
+    {
+      "name": "NuGet.Services.Status.Tests",
+      "path": "tests\\NuGet.Services.Status.Tests\\NuGet.Services.Status.Tests.csproj",
+      "isSdk": true,
+      "currentFrameworks": [
+        "net472"
+      ],
+      "targetFramework": "net10.0",
+      "dependencies": {
+        "packages": [
+          {
+            "name": "Castle.Core",
+            "version": "5.1.1",
+            "isTransitive": true,
+            "isGlobal": false,
+            "isImplicit": false,
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": "",
+            "transitiveChain": [
+              "Moq \u003E Castle.Core"
+            ]
+          },
+          {
+            "name": "MicroBuild.Core",
+            "version": "0.3.0",
+            "isTransitive": false,
+            "isGlobal": false,
+            "isImplicit": false,
+            "definedIn": [
+              {
+                "path": "Directory.Build.targets"
+              }
+            ],
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": ""
+          },
+          {
+            "name": "Microsoft.Build.Tasks.Git",
+            "version": "8.0.0",
+            "isTransitive": true,
+            "isGlobal": false,
+            "isImplicit": false,
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": "",
+            "transitiveChain": [
+              "Microsoft.SourceLink.GitHub \u003E Microsoft.Build.Tasks.Git"
+            ]
+          },
+          {
+            "name": "Microsoft.CodeAnalysis.NetAnalyzers",
+            "version": "8.0.0",
+            "isTransitive": false,
+            "isGlobal": false,
+            "isImplicit": false,
+            "definedIn": [
+              {
+                "path": "Directory.Build.targets"
+              }
+            ],
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": ""
+          },
+          {
+            "name": "Microsoft.SourceLink.Common",
+            "version": "8.0.0",
+            "isTransitive": true,
+            "isGlobal": false,
+            "isImplicit": false,
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": "",
+            "transitiveChain": [
+              "Microsoft.SourceLink.GitHub \u003E Microsoft.SourceLink.Common"
+            ]
+          },
+          {
+            "name": "Microsoft.SourceLink.GitHub",
+            "version": "8.0.0",
+            "isTransitive": false,
+            "isGlobal": false,
+            "isImplicit": false,
+            "definedIn": [
+              {
+                "path": "Directory.Build.targets"
+              }
+            ],
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": ""
+          },
+          {
+            "name": "Microsoft.TestPlatform.ObjectModel",
+            "version": "17.10.0",
+            "isTransitive": true,
+            "isGlobal": false,
+            "isImplicit": false,
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": "",
+            "transitiveChain": [
+              "xunit.runner.visualstudio \u003E Microsoft.TestPlatform.ObjectModel"
+            ]
+          },
+          {
+            "name": "Moq",
+            "version": "4.20.70",
+            "isTransitive": false,
+            "isGlobal": false,
+            "isImplicit": false,
+            "definedIn": [
+              {
+                "path": "tests\\NuGet.Services.Status.Tests\\NuGet.Services.Status.Tests.csproj"
+              }
+            ],
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": ""
+          },
+          {
+            "name": "Newtonsoft.Json",
+            "version": "13.0.3",
+            "isTransitive": true,
+            "isGlobal": false,
+            "isImplicit": false,
+            "description": "NuGet package upgrade is recommended",
+            "compatibility": "valid",
+            "recommendedVersion": "13.0.4",
+            "upgrade": {
+              "newVersion": "13.0.4"
+            },
+            "transitiveChain": [
+              "NuGet.Services.Status \u003E Newtonsoft.Json"
+            ]
+          },
+          {
+            "name": "PolySharp",
+            "version": "1.15.0",
+            "isTransitive": false,
+            "isGlobal": true,
+            "isImplicit": false,
+            "definedIn": [
+              {
+                "path": "Directory.Packages.props"
+              }
+            ],
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": ""
+          },
+          {
+            "name": "System.Collections.Immutable",
+            "version": "1.5.0",
+            "isTransitive": true,
+            "isGlobal": false,
+            "isImplicit": false,
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": "",
+            "transitiveChain": [
+              "xunit.runner.visualstudio \u003E Microsoft.TestPlatform.ObjectModel \u003E System.Reflection.Metadata \u003E System.Collections.Immutable"
+            ]
+          },
+          {
+            "name": "System.Reflection.Metadata",
+            "version": "1.6.0",
+            "isTransitive": true,
+            "isGlobal": false,
+            "isImplicit": false,
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": "",
+            "transitiveChain": [
+              "xunit.runner.visualstudio \u003E Microsoft.TestPlatform.ObjectModel \u003E System.Reflection.Metadata"
+            ]
+          },
+          {
+            "name": "System.Runtime.CompilerServices.Unsafe",
+            "version": "4.5.3",
+            "isTransitive": true,
+            "isGlobal": false,
+            "isImplicit": false,
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": "",
+            "transitiveChain": [
+              "Moq \u003E System.Threading.Tasks.Extensions \u003E System.Runtime.CompilerServices.Unsafe"
+            ]
+          },
+          {
+            "name": "System.Threading.Tasks.Extensions",
+            "version": "4.5.4",
+            "isTransitive": true,
+            "isGlobal": false,
+            "isImplicit": false,
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": "",
+            "transitiveChain": [
+              "Moq \u003E System.Threading.Tasks.Extensions"
+            ]
+          },
+          {
+            "name": "xunit",
+            "version": "2.9.0",
+            "isTransitive": false,
+            "isGlobal": false,
+            "isImplicit": false,
+            "definedIn": [
+              {
+                "path": "tests\\NuGet.Services.Status.Tests\\NuGet.Services.Status.Tests.csproj"
+              }
+            ],
+            "description": "NuGet package is deprecated",
+            "compatibility": "newVersionNeeded",
+            "recommendedVersion": ""
+          },
+          {
+            "name": "xunit.abstractions",
+            "version": "2.0.3",
+            "isTransitive": true,
+            "isGlobal": false,
+            "isImplicit": false,
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": "",
+            "transitiveChain": [
+              "xunit \u003E xunit.core \u003E xunit.extensibility.core \u003E xunit.abstractions"
+            ]
+          },
+          {
+            "name": "xunit.analyzers",
+            "version": "1.15.0",
+            "isTransitive": true,
+            "isGlobal": false,
+            "isImplicit": false,
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": "",
+            "transitiveChain": [
+              "xunit \u003E xunit.analyzers"
+            ]
+          },
+          {
+            "name": "xunit.assert",
+            "version": "2.9.0",
+            "isTransitive": true,
+            "isGlobal": false,
+            "isImplicit": false,
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": "",
+            "transitiveChain": [
+              "xunit \u003E xunit.assert"
+            ]
+          },
+          {
+            "name": "xunit.core",
+            "version": "2.9.0",
+            "isTransitive": true,
+            "isGlobal": false,
+            "isImplicit": false,
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": "",
+            "transitiveChain": [
+              "xunit \u003E xunit.core"
+            ]
+          },
+          {
+            "name": "xunit.extensibility.core",
+            "version": "2.9.0",
+            "isTransitive": true,
+            "isGlobal": false,
+            "isImplicit": false,
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": "",
+            "transitiveChain": [
+              "xunit \u003E xunit.core \u003E xunit.extensibility.core"
+            ]
+          },
+          {
+            "name": "xunit.extensibility.execution",
+            "version": "2.9.0",
+            "isTransitive": true,
+            "isGlobal": false,
+            "isImplicit": false,
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": "",
+            "transitiveChain": [
+              "xunit \u003E xunit.core \u003E xunit.extensibility.execution"
+            ]
+          },
+          {
+            "name": "xunit.runner.visualstudio",
+            "version": "2.8.2",
+            "isTransitive": false,
+            "isGlobal": false,
+            "isImplicit": false,
+            "definedIn": [
+              {
+                "path": "tests\\NuGet.Services.Status.Tests\\NuGet.Services.Status.Tests.csproj"
+              }
+            ],
+            "description": "",
+            "compatibility": "valid",
+            "recommendedVersion": ""
+          }
+        ],
+        "assemblies": [
+          {
+            "name": "System",
+            "version": "",
+            "isTransitive": true,
+            "compatibility": "valid"
+          },
+          {
+            "name": "System.Runtime",
+            "version": "",
+            "isTransitive": true,
+            "compatibility": "valid"
+          },
+          {
+            "name": "System.Xml",
+            "version": "",
+            "isTransitive": true,
+            "compatibility": "valid"
+          },
+          {
+            "name": "System.IO.Compression",
+            "version": "",
+            "isTransitive": true,
+            "compatibility": "valid"
+          }
+        ],
+        "projectReferences": [
+          {
+            "name": "NuGet.Services.Status",
+            "isTransitive": false,
+            "definedIn": [
+              {
+                "path": "tests\\NuGet.Services.Status.Tests\\NuGet.Services.Status.Tests.csproj"
+              }
+            ],
+            "referencedProjectPath": "src\\NuGet.Services.Status\\NuGet.Services.Status.csproj",
+            "compatibility": "valid"
+          }
+        ],
+        "frameworkReferences": []
+      },
+      "imports": [
+        {
+          "path": "Directory.Packages.props",
+          "isLocal": true
+        },
+        {
+          "path": "Directory.Build.targets",
+          "isLocal": true
+        },
+        {
+          "path": "sign.thirdparty.props",
+          "isLocal": true
+        },
+        {
+          "path": "build\\sign.targets",
+          "isLocal": true
+        },
+        {
+          "path": "build\\sign.microbuild.targets",
+          "isLocal": true
+        },
+        {
+          "path": "build\\FindDuplicateFiles.targets",
+          "isLocal": true
+        }
+      ]
+    }
+  ]
+}
