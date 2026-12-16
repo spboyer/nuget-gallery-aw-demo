@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ConfigurationFilePath)' == ''">
+    <PackageReference Include="Aspire.Hosting.Testing" />
+    <ProjectReference Include="..\..\src\NuGetGallery.AppHost\NuGetGallery.AppHost.csproj" />
+    <RuntimeHostConfigurationOption Include="NuGetGallery.FunctionalTests.AspireDiscoverySettings" Value="settings.Aspire.json" />
+    <None Update="settings.Aspire.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NuGetGallery.FunctionalTests.Core\NuGetGallery.FunctionalTests.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ConfigurationFilePath)' != ''">
+    <Compile Remove="AspireFunctionalTestFixture.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(ConfigurationFilePath)' == ''">
+    <Compile Remove="ExternalFunctionalTestFixture.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FluentLinkChecker" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="NuGet.Packaging" />
+    <PackageReference Include="System.Data.SqlClient" />
+    <PackageReference Include="System.ServiceModel.Syndication" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+  <PropertyGroup>
+    <GalleryDirectory>$(MSBuildProjectDirectory)\..\..\src\NuGetGallery</GalleryDirectory>
+  </PropertyGroup>
+  <ItemGroup>
+    <StaticAssets Include="$(GalleryDirectory)\Scripts\**\*.js" Visible="false" />
+    <StaticAssets Include="$(GalleryDirectory)\Content\**\*.css" Visible="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Update="settings.DEV.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+  <Target Name="CustomBeforeBuild" BeforeTargets="BeforeBuild">
+    <WriteLinesToFile File="StaticAssets\Data.g.txt" Lines="$(GalleryDirectory);@(StaticAssets)" Overwrite="true" />
+    <ItemGroup>
+      <EmbeddedResource Include="StaticAssets\Data.g.txt" />
+    </ItemGroup>
+  </Target>
+</Project>

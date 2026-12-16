@@ -1,0 +1,713 @@
+﻿@using Newtonsoft.Json
+@model TrustedPublisherPolicyListViewModel
+@using NuGetGallery.Authentication
+@using NuGetGallery.Services.Authentication
+@{
+    ViewBag.Title = "Trusted Publishing";
+    ViewBag.MdPageColumns = GalleryConstants.ColumnsFormMd;
+}
+
+<section role="main" class="container main-container page-trusted-publishing">
+    @ViewHelpers.AjaxAntiForgeryToken(Html)
+    <div class="row">
+        <div class="@ViewHelpers.GetColumnClasses(ViewBag)">
+            @ViewHelpers.BreadcrumbWithProfile(Url, CurrentUser, true, @<text>Trusted Publishing</text>)
+
+            @if (Request.QueryString["fromApiKeys"] == "true")
+            {
+                @ViewHelpers.Alert(
+                        @<text><b>API keys are strongly discouraged for automated publishing</b> and should be replaced with <a href="https://aka.ms/nuget/trusted-publishing" target="_blank">Trusted Publishing</a>, which is currently supported for GitHub Actions, with broader CI/CD support coming soon.
+                            We strongly recommend updating now to Trusted Publishing to ensure a seamless transition.
+                            For publishing from command line or unsupported CI/CD workflows, <a href="@(Url.ManageMyApiKeys() + "?forceApiKeys=true")">API keys</a> continue to work.</text>, "info", icon: null)}
+
+            <p>
+                <strong>Trusted Publishing</strong> lets you publish NuGet packages securely without managing API keys.
+                It currently supports publishing from <strong>GitHub Actions</strong> and <strong>GitLab CI/CD</strong>.
+                <a href="https://aka.ms/nuget/trusted-publishing"
+                   target="_blank" aria-label="Learn more about Trusted Publishing">Learn more</a>
+            </p>
+
+            @if (!CurrentUser.Confirmed)
+            {
+                @ViewHelpers.AlertWarning(
+                        @<text>
+                            To register a Trusted Publisher you will need to
+                            <a href="@Url.ConfirmationRequired()">confirm your account</a>.
+                        </text>)
+            }
+            else
+            {
+                <div data-bind="template: 'error-container'"></div>
+
+                if (Model.PackageOwners == null || Model.PackageOwners.Count == 0)
+                {
+                    @ViewHelpers.AlertInfo(
+                        @<text>
+                            You or one of the organizations you are a member of need to be an owner of at least one package to create Trusted Publishing policies.
+                        </text>)
+                }
+                else
+                {
+                    @ViewHelpers.Section(this,
+                       "create",
+                       "Create",
+                        @<text>
+                            <div class="upsert-policy">
+                                <div class="panel-body" data-bind="template: { name: 'upsert-policy', data: NewPolicy }"></div>
+                            </div>
+                        </text>,
+                        expanded: false,
+                        expandedIcon: "Subtraction",
+                        collapsedIcon: "Add")
+                }
+
+                @ViewHelpers.Section(this,
+                         "manage",
+                         "Manage",
+                        @<text>
+                            <div data-bind="template: 'manage-policies'"></div>
+                        </text>)
+            }
+        </div>
+    </div>
+</section>
+
+<script type="text/html" id="error-container" nonce="@Html.GetCSPNonce()">
+    <!-- ko if: Error -->
+    @ViewHelpers.AlertDanger(@<text>
+        <span data-bind="html: Error"></span>
+    </text>)
+    <!-- /ko -->
+</script>
+
+<script type="text/html" id="manage-policies" nonce="@Html.GetCSPNonce()">
+    <div data-bind="template: { name: 'policy-details', foreach: Policies }">
+    </div>
+    <!-- ko if: Policies().length === 0 -->
+    @ViewHelpers.AlertInfo(
+                @<text>You don't have any Trusted Publisher Policies.</text>)
+    <!-- /ko -->
+</script>
+
+<script type="text/html" id="policy-details" nonce="@Html.GetCSPNonce()">
+    <div class="policy-details">
+        <div class="row">
+            <div class="col-sm-1">
+                <img class="package-icon img-responsive" aria-hidden="true" alt="" data-bind="attr: { src: IconUrl, onerror: IconUrlFallback }" />
+            </div>
+            <div class="col-sm-11">
+                <h3 data-bind="text: PolicyName" />
+
+                <ul class="list-inline icon-details" role="presentation">
+                    <li>
+                        <!-- ko if: !IsOwnerValid() -->
+                        <i class="ms-Icon ms-Icon--Warning" aria-hidden="true" />
+                        You can no longer use Trusted Publishing for <b data-bind="text: Owner" />.
+                        <a href="https://aka.ms/nuget/trusted-publishing-ownership-warnings" target="_blank" aria-label="Learn more about Trusted Publishing">Learn more about policies</a>
+                        <!-- /ko -->
+                        <!-- GitLab-specific status -->
+                        <!-- ko if: PublisherName() === 'GitLab' && IsOwnerValid() -->
+                        <!-- ko if: gitLab.IsPermanentlyEnabled() -->
+                        <i class="ms-Icon ms-Icon--CheckMark" aria-hidden="true" />
+                        Active
+                        <!-- /ko -->
+                        <!-- ko if: !gitLab.IsPermanentlyEnabled() -->
+                        <!-- ko if: gitLab.EnabledDaysLeft() > 0 -->
+                        <i class="ms-Icon ms-Icon--Info" aria-hidden="true" />
+                        Use within <b><span data-bind="text: gitLab.EnabledDaysLeft()" /> day(s)</b> to keep it permanently active.
+                        <a href="https://aka.ms/nuget/trusted-publishing-pending-activation" target="_blank" aria-label="Learn more about GitLab Trusted Publishing">Learn more about policies</a>
+                        <!-- /ko -->
+                        <!-- ko ifnot: gitLab.EnabledDaysLeft() > 0 -->
+                        <i class="ms-Icon ms-Icon--Warning" aria-hidden="true" />
+                        <a class="icon-link" href="#" role="button" data-bind="click: Enable">
+                            Activate
+                        </a>
+                        and use within <b>@GitLabPolicyDetailsViewModel.ValidationExpirationDays days</b> to keep it permanently active.
+                        <a href="https://aka.ms/nuget/trusted-publishing-pending-activation" target="_blank" aria-label="Learn more about GitLab Trusted Publishing">Learn more about policies</a>
+                        <!-- /ko -->
+                        <!-- /ko -->
+                        <!-- /ko -->
+                        <!-- GitHub-specific status -->
+                        <!-- ko if: PublisherName() === 'GitHubActions' && IsOwnerValid() -->
+                        <!-- ko if: gitHub.IsPermanentlyEnabled() -->
+                        <i class="ms-Icon ms-Icon--CheckMark" aria-hidden="true" />
+                        Active
+                        <!-- /ko -->
+                        <!-- ko if: !gitHub.IsPermanentlyEnabled() -->
+                        <!-- ko if: gitHub.EnabledDaysLeft() > 0 -->
+                        <i class="ms-Icon ms-Icon--Info" aria-hidden="true" />
+                        Use within <b><span data-bind="text: gitHub.EnabledDaysLeft()" /> day(s)</b> to keep it permanently active.
+                        <a href="https://aka.ms/nuget/trusted-publishing-pending-activation" target="_blank" aria-label="Learn more about GitHub Trusted Publishing">Learn more about policies</a>
+                        <!-- /ko -->
+                        <!-- ko ifnot: gitHub.EnabledDaysLeft() > 0 -->
+                        <i class="ms-Icon ms-Icon--Warning" aria-hidden="true" />
+                        <a class="icon-link" href="#" role="button" data-bind="click: Enable">
+                            Activate
+                        </a>
+                        and use within <b>@GitHubPolicyDetailsViewModel.ValidationExpirationDays days</b> to keep it permanently active.
+                        <a href="https://aka.ms/nuget/trusted-publishing-pending-activation" target="_blank" aria-label="Learn more about GitHub Trusted Publishing">Learn more about policies</a>
+                        <!-- /ko -->
+                        <!-- /ko -->
+                        <!-- /ko -->
+                    </li>
+                </ul>
+
+                <b>Package owner:</b> <span data-bind="text: Owner" />
+                <br />
+                <!-- ko if: PolicyScopes() && PolicyScopes().length > 0 -->
+                <b>Scopes:</b> <span data-bind="text: PolicyScopes().join(', ')"></span>
+                <!-- /ko -->
+                <!-- ko ifnot: PolicyScopes() && PolicyScopes().length > 0 -->
+                <b>Scopes:</b> <span>All</span>
+                <!-- /ko -->
+                <br />
+                <!-- ko if: PolicySubjects() && PolicySubjects().length > 0 -->
+                <b>Glob Patterns and Packages:</b>
+                <span data-bind="foreach: PolicySubjects">
+                    <code data-bind="text: $data"></code>
+                    <!-- ko if: ($index() < ($parent.PolicySubjects().length - 1)) -->
+                    ,
+                    <!-- /ko -->
+                </span>
+                <!-- /ko -->
+                <!-- ko ifnot: PolicySubjects() && PolicySubjects().length > 0 -->
+                <b>Glob Patterns and Packages:</b> <code>*</code>
+                <!-- /ko -->
+
+                <ul class="package-list">
+                    <li>
+                        <b>Publisher:</b> <span data-bind="text: PublisherName" />
+                    </li>
+
+                    <!-- ko if: PublisherName() === 'GitHubActions'  -->
+                    <li>
+                        <b>Repository Owner:</b> <span data-bind="text: gitHub.RepositoryOwner()" />
+                        <!-- ko if: gitHub.RepositoryOwnerId() -->
+                        #<span data-bind="text: gitHub.RepositoryOwnerId()" />
+                        <a class="tooltip-target" href="javascript:void(0)" role="button">
+                            <i class="framework-filter-info-icon ms-Icon ms-Icon--Info"></i>
+                            <span class="tooltip-block" role="tooltip">
+                                <span class="tooltip-wrapper tooltip-with-icon popover right">
+                                    <span class="arrow"></span>
+                                    <span class="popover-content">
+                                        @NuGetGallery.Strings.GitHub_WhatIsUniqueId
+                                    </span>
+                                </span>
+                            </span>
+                        </a>
+                        <!-- /ko -->
+                    </li>
+                    <li>
+                        <b>Repository:</b> <span data-bind="text: gitHub.Repository()" />
+                        <!-- ko if: gitHub.RepositoryId() -->
+                        #<span data-bind="text: gitHub.RepositoryId()" />
+                        <a class="tooltip-target" href="javascript:void(0)" role="button">
+                            <i class="framework-filter-info-icon ms-Icon ms-Icon--Info"></i>
+                            <span class="tooltip-block" role="tooltip">
+                                <span class="tooltip-wrapper tooltip-with-icon popover right">
+                                    <span class="arrow"></span>
+                                    <span class="popover-content">
+                                        @NuGetGallery.Strings.GitHub_WhatIsUniqueId
+                                    </span>
+                                </span>
+                            </span>
+                        </a>
+                        <!-- /ko -->
+                    </li>
+                    <li>
+                        <b>Workflow:</b> <span data-bind="text: gitHub.WorkflowFile()" />
+                    </li>
+                    <!-- ko if: gitHub.Environment() -->
+                    <li>
+                        <b>Environment:</b> <span data-bind="text: gitHub.Environment()" />
+                    </li>
+                    <!-- /ko -->
+                    <!-- /ko -->
+                    <!-- ko if: PublisherName() === 'GitLab' -->
+                    <li>
+                        <b>Namespace:</b> <span data-bind="text: gitLab.NamespacePath()" />
+                    </li>
+                    <li>
+                        <b>Project:</b> <span data-bind="text: gitLab.ProjectPath()" />
+                    </li>
+                    <li data-bind="if: gitLab.Ref()">
+                        <b>Ref:</b> <span data-bind="text: gitLab.Ref()" />
+                    </li>
+                    <li data-bind="if: gitLab.Environment()">
+                        <b>Environment:</b> <span data-bind="text: gitLab.Environment()" />
+                    </li>
+                    <!-- /ko -->
+                    <!-- ko if: PublisherName() === 'AzureDevOps' -->
+                    <li>
+                        <b>Organization ID:</b> <span data-bind="text: azureDevOps.OrganizationId()" />
+                    </li>
+                    <li>
+                        <b>Pipeline ID:</b> <span data-bind="text: azureDevOps.PipelineId()" />
+                    </li>
+                    <!-- /ko -->
+                </ul>
+
+                <ul class="package-list" role="presentation">
+                    <!-- ko if: IsOwnerValid()-->
+                    <li>
+                        <a class="icon-link" href="#" role="button" data-toggle="collapse" data-bind="attr: { 'data-target': '#' + EditContainerUid(),
+                                              'aria-controls': EditContainerUid,
+                                              id: StartEditUid },
+                                      click: function() { return false; }" aria-expanded="false">
+                            <i class="ms-Icon ms-Icon--Edit" aria-hidden="true"></i>
+                            <span>Edit</span>
+                        </a>
+                    </li>
+                    <!-- /ko -->
+
+                    <li>
+                        <a class="icon-link" href="#" role="button" data-bind="click: Delete">
+                            <i class="ms-Icon ms-Icon--Delete" aria-hidden="true" />
+                            <span>Delete</span>
+                        </a>
+                    </li>
+
+                    <!-- ko if: PublisherName() === 'GitHubActions' && !gitHub.IsPermanentlyEnabled() && IsOwnerValid()-->
+                    <li>
+                        <a class="icon-link" href="#" role="button" data-bind="click: Enable">
+                            <i class="ms-Icon ms-Icon--Play" aria-hidden="true"></i>
+                            <span>Activate for @GitHubPolicyDetailsViewModel.ValidationExpirationDays days</span>
+                        </a>
+                    </li>
+                    <!-- /ko -->
+                </ul>
+            </div>
+        </div>
+
+        <div class="upsert-policy">
+            <div class="panel panel-default panel-collapse collapse"
+                 data-bind="attr: { id: EditContainerUid () },
+                            event: { 'show.bs.collapse': StopPropagation,
+                                     'hide.bs.collapse': StopPropagation }">
+                <div class="panel-body" data-bind="template: { name: 'upsert-policy', data: $data }">
+                </div>
+            </div>
+        </div>
+    </div>
+</script>
+
+<script type="text/html" id="upsert-policy" nonce="@Html.GetCSPNonce()">
+    <form class="upsert-form" data-bind="submit: CreateOrEdit, attr: { id: FormUid }">
+        <!-- Policy Name -->
+        <div class="row">
+            <div class="col-sm-7 form-group">
+                <label class="control-label required" data-bind="attr: { for: PolicyNameUid,
+                                          id: PolicyNameUid() + '-label' }">Policy Name</label>
+                <input type="text" class="form-control input-brand" data-bind="attr: { id: PolicyNameUid,
+                                          name: PolicyNameUid,
+                                          'aria-labelledby': PolicyNameUid() + '-label',
+                                          'aria-describedby': PolicyNameUid() + '-validation-message' },
+                                          trimmedValue: PendingPolicyName"
+                       data-val-required="Name is required."
+                       data-val-length-max="@FederatedCredentialPolicy.MaxPolicyNameLength"
+                       data-val-length="Name must not exceed @FederatedCredentialPolicy.MaxPolicyNameLength characters." data-val="true" />
+                <span class="field-validation-valid help-block" role="alert" aria-live="assertive" data-valmsg-replace="true" data-bind="attr: { 'data-valmsg-for': PolicyNameUid,
+                                         id: PolicyNameUid() + '-validation-message' }"></span>
+                <span>Choose any name to help you identify this policy</span>
+            </div>
+        </div>
+
+        <!-- ko ifnot: Key -->
+        <!-- Package Owner -->
+        <div class="row">
+            <div class="col-sm-7 form-group">
+                <label class="required" data-bind="attr: { for: PackageOwnerUid,
+                                            id: PackageOwnerUid() + '-label' }">Package Owner</label>
+                <select class="form-control select-brand" aria-required="true" data-bind="attr: { id: PackageOwnerUid,
+                                                  name: PackageOwnerUid,
+                                                  'aria-labelledby': PackageOwnerUid() + '-label' },
+                                          options: PackageOwners, value: PackageOwner, optionsText: 'Owner', optionsCaption: 'Select an owner...' "></select>
+                <div class="has-error-brand">
+                    <span class="field-validation-valid help-block" role="alert" aria-live="assertive" data-bind="text: PackageOwner() ?  '' : 'Package owner should be provided.',
+                                         attr: { id: PackageOwnerUid() + '-validation-message' }"></span>
+                </div>
+                <span>The owner of packages allowed for publishing or updates</span>
+            </div>
+        </div>
+
+
+        <!-- Provider Selection -->
+        <div class="row">
+            <div class="col-sm-7 form-group">
+                <label class="required" data-bind="attr: { for: ProviderUid,
+                                            id: ProviderUid() + '-label' }">CI/CD Provider</label>
+                <select class="form-control select-brand" aria-required="true" data-bind="attr: { id: ProviderUid,
+                                                  name: ProviderUid,
+                                                  'aria-labelledby': ProviderUid() + '-label' },
+                                          value: SelectedProvider,
+                                          options: AvailableProviders,
+                                          optionsText: 'label',
+                                          optionsValue: 'value'"></select>
+            </div>
+        </div>
+        <!-- /ko -->
+        <!-- ===== GitHub Actions fields ===== -->
+        <!-- ko if: SelectedProvider() === 'GitHubActions' -->
+        <!-- ko ifnot: Key -->
+        <div style="display: flex; align-items: center; gap: 10px;">
+            <h4><b>GitHub</b></h4>
+            <a href="https://aka.ms/nuget/trusted-publishing-github-actions" target="_blank" aria-label="Learn more GitHubActions and Trusted Publishing">
+                Learn more
+            </a>
+        </div>
+        <br />
+
+        <!-- Repository Owner -->
+        <div class="row">
+            <div class="col-sm-7 form-group">
+                <label class="control-label required" data-bind="attr: { for: gitHub.RepositoryOwnerUid(),
+                                          id: gitHub.RepositoryOwnerUid() + '-label' }">Repository Owner</label>
+                <br />
+                <span>Example: <span class="example-text">azure</span>. The GitHub organization or owner name. </span>
+                <input type="text" class="form-control input-brand" data-bind="attr: { id: gitHub.RepositoryOwnerUid(),
+                                          name: gitHub.RepositoryOwnerUid(),
+                                          'aria-labelledby': gitHub.RepositoryOwnerUid() + '-label',
+                                          'aria-describedby': gitHub.RepositoryOwnerUid() + '-validation-message' },
+                                          trimmedValue: gitHub.PendingRepositoryOwner" data-val-required="Repository owner is required." data-val="true" />
+                <span class="field-validation-valid help-block" role="alert" aria-live="assertive" data-valmsg-replace="true" data-bind="attr: { 'data-valmsg-for': gitHub.RepositoryOwnerUid(),
+                                         id: gitHub.RepositoryOwnerUid() + '-validation-message' }"></span>
+            </div>
+        </div>
+
+        <!-- Repository -->
+        <div class="row">
+            <div class="col-sm-7 form-group">
+                <label class="control-label required" data-bind="attr: { for: gitHub.RepositoryUid(),
+                                          id: gitHub.RepositoryUid() + '-label' }">Repository</label>
+                <br />
+                <span>Example: <span class="example-text">azure-sdk-tools</span>. The GitHub repository name.</span>
+                <input type="text" class="form-control input-brand" data-bind="attr: { id: gitHub.RepositoryUid(),
+                                          name: gitHub.RepositoryUid(),
+                                          'aria-labelledby': gitHub.RepositoryUid() + '-label',
+                                          'aria-describedby': gitHub.RepositoryUid() + '-validation-message' },
+                                          trimmedValue: gitHub.PendingRepository" data-val-required="Repository is required." data-val="true" />
+                <span class="field-validation-valid help-block" role="alert" aria-live="assertive" data-valmsg-replace="true" data-bind="attr: { 'data-valmsg-for': gitHub.RepositoryUid(),
+                                         id: gitHub.RepositoryUid() + '-validation-message' }"></span>
+            </div>
+        </div>
+        <!-- /ko -->
+        <!-- Workflow File -->
+        <div class="row">
+            <div class="col-sm-7 form-group">
+                <label class="control-label required" data-bind="attr: { for: gitHub.WorkflowFileUid(),
+                                          id: gitHub.WorkflowFileUid() + '-label' }">Workflow File</label>
+                <br />
+                <span>
+                    Example: <span class="example-text">build.yml</span>. The file name that contains publishing workflow
+                    and exists in the <span class="example-text">.github/workflows/</span> directory.
+                </span>
+                <input type="text" class="form-control input-brand" data-bind="attr: { id: gitHub.WorkflowFileUid(),
+                                          name: gitHub.WorkflowFileUid(),
+                                          'aria-labelledby': gitHub.WorkflowFileUid() + '-label',
+                                          'aria-describedby': gitHub.WorkflowFileUid() + '-validation-message' },
+                                          trimmedValue: gitHub.PendingWorkflowFile" data-val-required="Workflow file is required." data-val="true" />
+                <span class="field-validation-valid help-block" role="alert" aria-live="assertive" data-valmsg-replace="true" data-bind="attr: { 'data-valmsg-for': gitHub.WorkflowFileUid(),
+                                         id: gitHub.WorkflowFileUid() + '-validation-message' }"></span>
+            </div>
+        </div>
+
+        <!-- GitHub Environment -->
+        <div class="row">
+            <div class="col-sm-7 form-group">
+                <label class="control-label" data-bind="attr: { for: gitHub.EnvironmentUid(),
+                                          id: gitHub.EnvironmentUid() + '-label' }">Environment</label>
+                <br />
+                <span>The GitHub Actions environment name, e.g. <span class="example-text">production</span></span>
+                <input type="text" class="form-control input-brand" data-bind="attr: { id: gitHub.EnvironmentUid(),
+                          name: gitHub.EnvironmentUid(),
+                          'aria-labelledby': gitHub.EnvironmentUid() + '-label' },
+                  trimmedValue: gitHub.PendingEnvironment" />
+            </div>
+        </div>
+        <!-- /ko -->
+        <!-- ===== GitLab CI/CD fields ===== -->
+        <!-- ko if: SelectedProvider() === 'GitLab' -->
+        <!-- ko ifnot: Key -->
+        <div style="display: flex; align-items: center; gap: 10px;">
+            <h4><b>GitLab CI/CD</b></h4>
+            <a href="https://docs.gitlab.com/ee/ci/secrets/id_token_authentication.html" target="_blank" aria-label="Learn more about GitLab CI/CD OIDC">
+                Learn more
+            </a>
+        </div>
+        <br />
+
+        <!-- Namespace Path -->
+        <div class="row">
+            <div class="col-sm-7 form-group">
+                <label class="control-label required" data-bind="attr: { for: gitLab.NamespacePathUid(),
+                                          id: gitLab.NamespacePathUid() + '-label' }">Namespace Path</label>
+                <br />
+                <span>Example: <span class="example-text">my-group</span> or <span class="example-text">my-group/my-subgroup</span>. The GitLab group or namespace.</span>
+                <input type="text" class="form-control input-brand" data-bind="attr: { id: gitLab.NamespacePathUid(),
+                                          name: gitLab.NamespacePathUid(),
+                                          'aria-labelledby': gitLab.NamespacePathUid() + '-label',
+                                          'aria-describedby': gitLab.NamespacePathUid() + '-validation-message' },
+                                          trimmedValue: gitLab.PendingNamespacePath" data-val-required="Namespace path is required." data-val="true" />
+                <span class="field-validation-valid help-block" role="alert" aria-live="assertive" data-valmsg-replace="true" data-bind="attr: { 'data-valmsg-for': gitLab.NamespacePathUid(),
+                                         id: gitLab.NamespacePathUid() + '-validation-message' }"></span>
+            </div>
+        </div>
+
+        <!-- Project Path -->
+        <div class="row">
+            <div class="col-sm-7 form-group">
+                <label class="control-label required" data-bind="attr: { for: gitLab.ProjectPathUid(),
+                                          id: gitLab.ProjectPathUid() + '-label' }">Project Path</label>
+                <br />
+                <span>Example: <span class="example-text">my-project</span>. The GitLab project name (without the namespace).</span>
+                <input type="text" class="form-control input-brand" data-bind="attr: { id: gitLab.ProjectPathUid(),
+                                          name: gitLab.ProjectPathUid(),
+                                          'aria-labelledby': gitLab.ProjectPathUid() + '-label',
+                                          'aria-describedby': gitLab.ProjectPathUid() + '-validation-message' },
+                                          trimmedValue: gitLab.PendingProjectPath" data-val-required="Project path is required." data-val="true" />
+                <span class="field-validation-valid help-block" role="alert" aria-live="assertive" data-valmsg-replace="true" data-bind="attr: { 'data-valmsg-for': gitLab.ProjectPathUid(),
+                                         id: gitLab.ProjectPathUid() + '-validation-message' }"></span>
+            </div>
+        </div>
+        <!-- /ko -->
+        <!-- GitLab Ref -->
+        <div class="row">
+            <div class="col-sm-7 form-group">
+                <label class="control-label" data-bind="attr: { for: gitLab.RefUid(),
+                                          id: gitLab.RefUid() + '-label' }">Ref</label>
+                <br />
+                <span>Optional. The Git ref to match, e.g. <span class="example-text">main</span> or <span class="example-text">refs/heads/main</span></span>
+                <input type="text" class="form-control input-brand" data-bind="attr: { id: gitLab.RefUid(),
+                          name: gitLab.RefUid(),
+                          'aria-labelledby': gitLab.RefUid() + '-label' },
+                  trimmedValue: gitLab.PendingRef" />
+            </div>
+        </div>
+
+        <!-- GitLab Environment -->
+        <div class="row">
+            <div class="col-sm-7 form-group">
+                <label class="control-label" data-bind="attr: { for: gitLab.EnvironmentUid(),
+                                          id: gitLab.EnvironmentUid() + '-label' }">Environment</label>
+                <br />
+                <span>Optional. The GitLab environment name, e.g. <span class="example-text">production</span></span>
+                <input type="text" class="form-control input-brand" data-bind="attr: { id: gitLab.EnvironmentUid(),
+                          name: gitLab.EnvironmentUid(),
+                          'aria-labelledby': gitLab.EnvironmentUid() + '-label' },
+                  trimmedValue: gitLab.PendingEnvironment" />
+            </div>
+        </div>
+        <!-- /ko -->
+
+        <!-- ===== Azure DevOps fields ===== -->
+        <!-- ko if: SelectedProvider() === 'AzureDevOps' -->
+        <!-- ko ifnot: Key -->
+        <h4><b>Azure DevOps</b></h4>
+        <br />
+        <!-- /ko -->
+        <div class="row">
+            <div class="col-sm-7 form-group azdo-section">
+                <label class="control-label required" data-bind="attr: { for: azureDevOps.OrganizationIdUid(), id: azureDevOps.OrganizationIdUid() + '-label' }">Organization ID</label>
+                <br />
+                <span>The Azure DevOps organization ID (GUID).</span>
+                <input type="text" class="form-control input-brand" data-bind="attr: { id: azureDevOps.OrganizationIdUid(),
+                                          name: azureDevOps.OrganizationIdUid(),
+                                          'aria-labelledby': azureDevOps.OrganizationIdUid() + '-label',
+                                          'aria-describedby': azureDevOps.OrganizationIdUid() + '-validation-message' },
+                                          trimmedValue: azureDevOps.PendingOrganizationId" data-val-required="Organization ID is required."
+                                                                 data-val-regex="Organization ID must be a GUID, e.g. 00000000-0000-0000-0000-000000000000."
+                                                                 data-val-regex-pattern="^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" data-val="true" />
+                <span class="field-validation-valid help-block" role="alert" aria-live="assertive" data-valmsg-replace="true" data-bind="attr: { 'data-valmsg-for': azureDevOps.OrganizationIdUid(), id: azureDevOps.OrganizationIdUid() + '-validation-message' }"></span>
+
+                <!-- Lookup: organization name -> organization ID -->
+                <div class="azdo-lookup">
+                    <label class="control-label" data-bind="attr: { for: azureDevOps.LookupOrganizationNameUid(), id: azureDevOps.LookupOrganizationNameUid() + '-label' }">Don't know the ID? Look it up by organization name</label>
+                    <div class="input-group">
+                        <input type="text" class="form-control input-brand" placeholder="e.g. contoso"
+                               data-bind="attr: { id: azureDevOps.LookupOrganizationNameUid(),
+                                                  'aria-labelledby': azureDevOps.LookupOrganizationNameUid() + '-label',
+                                                  'aria-describedby': azureDevOps.LookupOrganizationNameUid() + '-message' },
+                                          trimmedValue: azureDevOps.LookupOrganizationName" />
+                        <span class="input-group-btn">
+                            <button type="button" class="btn btn-brand-secondary" aria-label="Look up organization ID and fill it in" title="Look up organization ID"
+                                    data-bind="click: azureDevOps.LookupOrganizationId,
+                                               enable: azureDevOps.LookupOrganizationName() && !azureDevOps.LookupOrganizationIdPending()">
+                                <i class="ms-Icon ms-Icon--Up" aria-hidden="true"></i>
+                            </button>
+                        </span>
+                    </div>
+                    <span class="help-block" role="status" aria-live="polite"
+                          data-bind="text: azureDevOps.LookupOrganizationIdMessage, attr: { id: azureDevOps.LookupOrganizationNameUid() + '-message' }"></span>
+                </div>
+            </div>
+        </div>
+        <div class="row">
+            <div class="col-sm-7 form-group">
+                <label class="control-label required" data-bind="attr: { for: azureDevOps.PipelineIdUid(), id: azureDevOps.PipelineIdUid() + '-label' }">Pipeline ID</label>
+                <br />
+                <span>The numeric pipeline (definition) ID.</span>
+                <input type="text" class="form-control input-brand" data-bind="attr: { id: azureDevOps.PipelineIdUid(),
+                                          name: azureDevOps.PipelineIdUid(),
+                                          'aria-labelledby': azureDevOps.PipelineIdUid() + '-label',
+                                          'aria-describedby': azureDevOps.PipelineIdUid() + '-validation-message' },
+                                          trimmedValue: azureDevOps.PendingPipelineId" data-val-required="Pipeline ID is required."
+                                          data-val-regex="Pipeline ID must be a positive whole number, e.g. 42."
+                                          data-val-regex-pattern="^[1-9][0-9]*$" data-val="true" />
+                <span class="field-validation-valid help-block" role="alert" aria-live="assertive" data-valmsg-replace="true" data-bind="attr: { 'data-valmsg-for': azureDevOps.PipelineIdUid(), id: azureDevOps.PipelineIdUid() + '-validation-message' }"></span>
+            </div>
+        </div>
+        <!-- /ko -->
+
+        <!-- Policy Scopes -->
+        <div class="row">
+            <div class="col-sm-7 form-group">
+                <h4 id="select-scopes"><b>Select Scopes</b></h4>
+                <span class="has-error-brand">
+                    <span class="help-block" data-bind="text: PendingPolicyScopesError" aria-live="polite" role="alert"></span>
+                </span>
+                <ul role="presentation">
+                    <li>
+                        <div class="row-checkbox-label">
+                            <label class="brand-checkbox" data-bind="attr: { for: PushScopeCheckedUid, id: PushScopeCheckedUid() + '-label' }">
+                                <input type="checkbox" data-bind="checked: PushScopeChecked, enable: PushAnyEnabled, attr: { id: PushScopeCheckedUid, 'aria-labelledby': PushScopeCheckedUid() + '-label' }" />
+                                <span>Push</span>
+                            </label>
+                        </div>
+                        <ul role="presentation" data-bind="css: { disabled: !PushScopeChecked() }">
+                            <li>
+                                <div class="row-checkbox-label">
+                                    <div class="label-sibling">
+                                    </div>
+                                    <label class="brand-radio" data-bind="attr: { for: PackagePushScopeUid, id: PackagePushScopeUid() + '-label' }">
+                                        <input type="radio" value="@NuGetScopes.PackagePush" data-bind="checked: PushScope, enable: PushNewEnabled, attr: { id: PackagePushScopeUid, 'aria-labelledby': PackagePushScopeUid() + '-label' }" />
+                                        <span>@NuGetScopes.Describe(NuGetScopes.PackagePush, isDeprecateApiEnabled: Model.IsDeprecateApiEnabled)</span>
+                                    </label>
+                                </div>
+                            </li>
+                            <li>
+                                <div class="row-checkbox-label">
+                                    <div class="label-sibling">
+                                    </div>
+                                    <label class="brand-radio" data-bind="attr: { for: PackagePushVersionScopeUid, id: PackagePushVersionScopeUid() + '-label' }">
+                                        <input type="radio" value="@NuGetScopes.PackagePushVersion" data-bind="checked: PushScope, enable: PushExistingEnabled, attr: { id: PackagePushVersionScopeUid, 'aria-labelledby': PackagePushVersionScopeUid() + '-label' }" />
+                                        <span>@NuGetScopes.Describe(NuGetScopes.PackagePushVersion, isDeprecateApiEnabled: Model.IsDeprecateApiEnabled)</span>
+                                    </label>
+                                </div>
+                            </li>
+                        </ul>
+                    </li>
+                    <li>
+                        <div class="row-checkbox-label">
+                            <label class="brand-checkbox" data-bind="attr: { for: UnlistScopeCheckedUid, id: UnlistScopeCheckedUid() + '-label' }">
+                                <input type="checkbox" data-bind="checked: UnlistScopeChecked, enable: UnlistEnabled, attr: { id: UnlistScopeCheckedUid, 'aria-labelledby': UnlistScopeCheckedUid() + '-label' }" />
+                                <span>@NuGetScopes.Describe(NuGetScopes.PackageUnlist, isDeprecateApiEnabled: Model.IsDeprecateApiEnabled)</span>
+                            </label>
+                        </div>
+                    </li>
+                    <li>
+                        <div class="row-checkbox-label">
+                            <label class="brand-checkbox" data-bind="attr: { for: StageScopeCheckedUid, id: StageScopeCheckedUid() + '-label' }">
+                                <input type="checkbox" data-bind="checked: StageScopeChecked, enable: StageEnabled, attr: { id: StageScopeCheckedUid, 'aria-labelledby': StageScopeCheckedUid() + '-label' }" />
+                                <span>@NuGetScopes.Describe(NuGetScopes.PackageStage, isDeprecateApiEnabled: Model.IsDeprecateApiEnabled)</span>
+                            </label>
+                        </div>
+                    </li>
+                </ul>
+            </div>
+        </div>
+        <div class="row">
+            <div class="col-sm-7 form-group">
+                <div class="panel panel-default glob-pattern-hint">
+                    <div class="panel-body">
+                        <p><b>Add glob patterns and packages associated with the policy.</b> A glob pattern allows you to replace any sequence of characters with '*'.</p>
+                        <table class="table-responsive table-condensed borderless" aria-label="Example glob patterns">
+                            <thead>
+                                <tr>
+                                    <th>Pattern</th>
+                                    <th>Result</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td>*</td>
+                                    <td>Allow all packages</td>
+                                </tr>
+                                <tr>
+                                    <td>Alpha*</td>
+                                    <td>Allow any package that has an ID beginning with <i>Alpha</i></td>
+                                </tr>
+                                <tr>
+                                    <td>Alpha</td>
+                                    <td>Allow the package that has an ID matching <i>Alpha</i></td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            <div class="col-sm-7 form-group">
+                <div class="has-error-brand">
+                    <span class="help-block" aria-live="polite" role="alert"
+                          data-bind="text: PendingPolicySubjectsError"></span>
+                </div>
+                <div class="has-error-brand">
+                    <span class="field-validation-valid help-block" aria-live="polite" role="alert"
+                          data-bind="attr: { 'data-valmsg-for': ScopeSubjectsInputUid, id: ScopeSubjectsInputUid() + '-validation-message' }"
+                          data-valmsg-replace="true"></span>
+                </div>
+                <label class="control-label" data-bind="attr: { for: ScopeSubjectsInputUid, id: ScopeSubjectsInputUid() + '-label' }">Glob Patterns and Packages (Separate by a new line)</label>
+                <textarea class="form-control textarea-brand" rows="3"
+                          data-bind="value: ScopeSubjectsInput, attr: { id: ScopeSubjectsInputUid, name: ScopeSubjectsInputUid, 'aria-labelledby': ScopeSubjectsInputUid() + '-label' + ScopeSubjectsInputUid() + '-validation-message' }"
+                          data-val-length-max="@TrustedPublisherPolicyListViewModel.MaxScopeSubjectsInputLength"
+                          data-val-length="Glob Patterns and Packages must not exceed @TrustedPublisherPolicyListViewModel.MaxScopeSubjectsInputLength characters." data-val="true"></textarea>
+            </div>
+        </div>
+
+        <div class="row">
+            <div class="col-sm-6 form-group">
+                <input type="submit" class="btn btn-brand btn-block" data-bind="enable: !PendingCreateOrEdit(),
+                                  attr: { value: Key() ? 'Save' : 'Create' }" />
+            </div>
+            <div class="col-sm-6 form-group">
+                <button data-bind="attr: { 'data-target': '#' + EditContainerUid (),
+                                           'aria-controls': EditContainerUid (),
+                                           id: CancelEditUid },
+                                   enable: !PendingCreateOrEdit(),
+                                   click: CancelEdit" class="btn btn-brand-secondary btn-block">
+                    Cancel
+                </button>
+            </div>
+        </div>
+    </form>
+    <!-- ko text: AttachExtensions() -->
+    <!-- /ko -->
+</script>
+
+@section bottomScripts {
+    <script type="text/javascript" nonce="@Html.GetCSPNonce()">
+        var policySubjectRegex = new RegExp("@Html.Raw(@FederatedCredentialService.PolicySubjectRegexForRazorPattern)");
+        var initialData =@Html.ToJson(new
+                     {
+                         Policies = Model.Policies,
+                         PackageOwners = Model.PackageOwners,
+                         PackagePushScope = NuGetScopes.PackagePush,
+                         PackagePushVersionScope = NuGetScopes.PackagePushVersion,
+                         PackageUnlistScope = NuGetScopes.PackageUnlist,
+                         PackageStageScope = NuGetScopes.PackageStage,
+                         IsAzureDevOpsEnabled = Model.IsAzureDevOpsEnabled,
+                         GenerateUrl = Url.GenerateTrustedPublisherPolicy(),
+                         EditUrl = Url.EditTrustedPublisherPolicy(),
+                         EnableUrl = Url.EnableTrustedPublisherPolicy(),
+                         RemoveUrl = Url.RemoveTrustedPublisherPolicy(),
+                         ImageUrls = new {
+                             TrustedPolicy = Url.Absolute("~/Content/gallery/img/trusted-publisher.svg"),
+                             TrustedPolicyFallback = Url.Absolute("~/Content/gallery/img/trusted-publisher-256x256.png"),
+                             TemporaryTrustedPolicy = Url.Absolute("~/Content/gallery/img/trusted-publisher-temporary.svg"),
+                             TemporaryTrustedPolicyFallback = Url.Absolute("~/Content/gallery/img/trusted-publisher-temporary-256x256.png"),
+                             DisabledTrustedPolicy = Url.Absolute("~/Content/gallery/img/trusted-publisher-disabled.svg"),
+                             DisabledTrustedPolicyFallback = Url.Absolute("~/Content/gallery/img/trusted-publisher-disabled-256x256.png"),
+                         }
+                     });
+    </script>
+    @Scripts.RenderFormat("<script src=\"{0}\" nonce='" + @Html.GetCSPNonce().ToString() + "'></script>", "~/Scripts/gallery/page-trusted-publishing.min.js")
+}

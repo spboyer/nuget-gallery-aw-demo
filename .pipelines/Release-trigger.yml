@@ -1,0 +1,52 @@
+name: Gallery release trigger $(Build.BuildId) - $(Date:yyyyMMdd)
+
+trigger:
+  branches:
+    include:
+    - main
+    - dev
+
+pr: none
+
+parameters:
+- name: TargetPipelines
+  type: object
+  default:
+  - id: 21120
+    name: Gallery Web App
+  - id: 21280
+    name: Gallery Packages
+  - id: 21128
+    name: Jobs
+  - id: 21269
+    name: Common
+
+variables:
+- name: NugetMultifeedWarnLevel
+  value: none
+
+pool:
+  vmImage: 'windows-latest'
+
+stages:
+- stage: Trigger
+  displayName: "Trigger"
+  jobs:
+  - job: TriggerTargetPipelines
+    displayName: "Trigger target pipelines"
+    steps:
+    - ${{ each pipeline in parameters.TargetPipelines }}:
+      - powershell: |
+          $body = @{
+            resources = @{
+              repositories = @{
+                "NuGetGallery" = @{
+                  refName = "$(Build.SourceBranch)"
+                }
+              }
+            }
+          }
+          $headers = @{ "Authorization" = "Bearer $(System.AccessToken)" };
+          $url = "$(System.CollectionUri)$(System.TeamProject)/_apis/pipelines/${{ pipeline.id }}/runs?api-version=7.1"
+          Invoke-RestMethod -Uri $url -Method POST -Headers $headers -Body ($body | ConvertTo-Json -Depth 10) -ContentType "application/json"
+        displayName: "Trigger ${{ pipeline.name }}"
