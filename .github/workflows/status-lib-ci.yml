@@ -1,0 +1,62 @@
+name: Status library CI
+
+# Deterministic build and test for the demo component (NuGet.Services.Status).
+# This is the validation gate for every agent-authored pull request.
+
+on:
+  pull_request:
+    paths:
+      - src/NuGet.Services.Status/**
+      - tests/NuGet.Services.Status.Tests/**
+      - Directory.Packages.props
+      - Directory.Build.targets
+      - global.json
+      - NuGet.config
+      - .github/workflows/status-lib-ci.yml
+  push:
+    branches: [main]
+    paths:
+      - src/NuGet.Services.Status/**
+      - tests/NuGet.Services.Status.Tests/**
+      - .github/workflows/status-lib-ci.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: status-lib-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  NuGetAudit: false
+
+jobs:
+  build-test:
+    name: Build and test NuGet.Services.Status
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Test
+        shell: pwsh
+        run: >
+          dotnet test tests/NuGet.Services.Status.Tests/NuGet.Services.Status.Tests.csproj
+          --configuration Release
+          --logger "trx;LogFileName=status-tests.trx"
+          --results-directory TestResults
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: status-test-results
+          path: TestResults
+          if-no-files-found: warn
