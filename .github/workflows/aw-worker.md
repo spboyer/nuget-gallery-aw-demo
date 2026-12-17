@@ -58,24 +58,12 @@ steps:
       mkdir -p /tmp/gh-aw
       gh issue view "$ISSUE" -R "$GITHUB_REPOSITORY" --json number,title,state,body,labels \
         | jq --arg cycle "$CYCLE" '{number, title, state, body, labels: [.labels[].name], cycle: $cycle,
-            finding: ((.body // "") | capture("(?m)^Finding:\\s*(?<k>\\S+)").k // null),
-            branch: "modernize/\($cycle)-i\(.number)-p1"}' > /tmp/gh-aw/work-item.json
-      jq '{number, title, state, labels, cycle, finding, branch}' /tmp/gh-aw/work-item.json
+            findings: [(.body // "") | scan("(?m)^Finding:[ \\t]*(\\S+)")[0]],
+            branch_prefix: "modernize/\($cycle)-i\(.number)-p", line_budget: 400, max_parts: 4}' > /tmp/gh-aw/work-item.json
+      jq 'del(.body)' /tmp/gh-aw/work-item.json
   - uses: actions/setup-dotnet@v6
     with:
       global-json-file: global.json
-  - name: Load work item
-    env:
-      GH_TOKEN: ${{ github.token }}
-      ISSUE: ${{ inputs.issue_number }}
-      CYCLE: ${{ inputs.cycle }}
-    run: |
-      mkdir -p /tmp/gh-aw
-      gh issue view "$ISSUE" -R "$GITHUB_REPOSITORY" --json number,title,state,body,labels \
-        | jq --arg cycle "$CYCLE" '{number, title, state, body, labels: [.labels[].name], cycle: $cycle,
-            finding: ((.body // "") | capture("(?m)^Finding:\\s*(?<k>\\S+)").k // null),
-            branch: "modernize/\($cycle)-i\(.number)-p1"}' > /tmp/gh-aw/work-item.json
-      jq '{number, title, state, labels, cycle, finding, branch}' /tmp/gh-aw/work-item.json
 
 # The sanitizer strips HTML comments written by the agent, so the canvas
 # marker is stamped here from deterministic data (inputs and branch names).
@@ -94,8 +82,8 @@ jobs:
           CYCLE: ${{ inputs.cycle }}
         run: |
           prefix="modernize/${CYCLE}-i${ISSUE}-p"
-          finding=$(gh issue view "$ISSUE" -R "$GITHUB_REPOSITORY" --json body \
-            --jq '(.body // "") | capture("(?m)^Finding:\\s*(?<k>\\S+)").k // ""')
+          findings=$(gh issue view "$ISSUE" -R "$GITHUB_REPOSITORY" --json body \
+            --jq '[(.body // "") | scan("(?m)^Finding:[ \\t]*(\\S+)")[0]]')
           gh pr list -R "$GITHUB_REPOSITORY" --state open -L 50 --json number,headRefName,baseRefName \
             --jq "[.[] | select(.headRefName | startswith(\"$prefix\"))]" > /tmp/prs.json
           of=$(jq length /tmp/prs.json)
@@ -104,9 +92,10 @@ jobs:
             number=$(jq -r .number <<<"$pr")
             gh pr view "$number" -R "$GITHUB_REPOSITORY" --json body --jq '.body // ""' > /tmp/body.md
             if grep -q '<!-- aw-factory ' /tmp/body.md; then echo "PR #$number already stamped"; continue; fi
-            marker=$(jq -cn --arg cycle "$CYCLE" --arg finding "$finding" --argjson issue "$ISSUE" --argjson of "$of" \
-              --argjson pr "$pr" '{v:1, cycle:$cycle, finding:$finding, issue:$issue,
-                stack:{root:"main", position:($pr.headRefName | capture("-p(?<p>[0-9]+)$").p | tonumber), of:$of, base:$pr.baseRefName}}')
+            marker=$(jq -cn --arg cycle "$CYCLE" --argjson findings "$findings" --argjson issue "$ISSUE" --argjson of "$of" \
+              --argjson pr "$pr" '($pr.headRefName | capture("-p(?<p>[0-9]+)$").p | tonumber) as $pos
+                | {v:1, cycle:$cycle, finding:($findings[$pos - 1] // $findings[0]), issue:$issue,
+                   stack:{root:"main", position:$pos, of:$of, base:$pr.baseRefName}}')
             printf '\n\n<!-- aw-factory %s -->\n' "$marker" >> /tmp/body.md
             gh pr edit "$number" -R "$GITHUB_REPOSITORY" --body-file /tmp/body.md
             echo "Stamped PR #$number: $marker"
@@ -126,7 +115,11 @@ tools:
 
 safe-outputs:
   create-pull-request:
-    max: 1
+    # Up to 4 stacked parts per issue; each part targets the previous part's branch.
+    max: 4
+    stacked: true
+    allowed-base-branches: ["main", "modernize/*"]
+    auto-close-issue: false
     draft: false
     title-prefix: "[modernize] "
     labels: [aw-demo, "aw-cycle:${{ inputs.cycle }}"]
@@ -154,16 +147,17 @@ safe-outputs:
 
 # Modernization worker
 
-You implement exactly **one** demo issue and open one pull request. Several
-workers run at the same time on different issues, so touch only your issue.
+You implement exactly **one** demo issue, as one pull request or as a short
+stack of pull requests. Several workers run at the same time on different
+issues, so touch only your issue.
 
 ## Your work item
 
 Read `/tmp/gh-aw/work-item.json`. It holds your issue (`number`, `title`,
-`body`, `labels`), the demo `cycle`, the issue's `finding` key, and the
-`branch` name you must use. Do not search or list other issues or pull
-requests. If `state` is not `OPEN`, or `labels` lacks `aw:queued`, call `noop`
-with the reason and stop.
+`body`, `labels`), the demo `cycle`, the issue's `findings` keys in part
+order, `branch_prefix`, `line_budget` and `max_parts`. Do not search or list
+other issues or pull requests. If `state` is not `OPEN`, or `labels` lacks
+`aw:queued`, call `noop` with the reason and stop.
 
 ## Scope
 
@@ -178,24 +172,45 @@ Pull request creation refuses any other file. A change to
 `Directory.Packages.props` is expected for package-version findings; the PR is
 flagged for human review because the file is protected, which is correct.
 
-## Implement
+## Plan the parts
 
-1. Read the issue's *Affected files*, *Acceptance criteria*, and *Validation*.
-2. Make the smallest change that satisfies the acceptance criteria. Do not
-   reformat unrelated code or edit anything under `.github/`.
-3. Run the issue's *Validation* command. If it fails, fix your change and run
-   it again, at most three attempts in total.
+- If the issue has a **Parts** section, each listed part is one pull request,
+  in that order.
+- Otherwise the issue is one part. If its change would exceed `line_budget`
+  changed lines (additions plus deletions, see `git diff --shortstat`), split
+  it into the fewest ordered parts that each stay within the budget.
+- Never plan more than `max_parts` parts. If the work needs more, open no pull
+  request and block the issue (see Deliver), saying it needs a human split.
+- Part `k` uses branch `<branch_prefix><k>`, for example
+  `modernize/c7-i27-p1`. Part 1 targets `main`; part `k` targets part `k-1`'s
+  branch.
+- **Every part must build and pass its own validation command on its own**,
+  with only the earlier parts applied.
+
+## Implement each part, in order
+
+1. Start part 1 from `main`; start each later part from the previous part's
+   branch: `git checkout -b <branch_prefix><k>`.
+2. Make the smallest change that satisfies that part's acceptance criteria.
+   Do not reformat unrelated code or edit anything under `.github/`.
+3. Run that part's validation command. If it fails, fix the part and run it
+   again, at most three attempts per part.
+4. Check `git diff --shortstat` against the part's base is within
+   `line_budget`, then commit.
 
 ## Deliver
 
-- **Validation passed:** create one pull request with `branch` set to the
-  work item's `branch`. Title: the issue title without its prefix. Body:
+- **Every part passed:** create one pull request per part, in order, with
+  `branch` set to that part's branch, and for part `k > 1` `base` set to part
+  `k-1`'s branch, `stack_position: k` and `stack_root: "main"`. Title: the
+  issue title without its prefix, plus ` (part k of n)` when there is more
+  than one part. Body:
 
   ```
-  Fixes #<issue>
+  <only the last part: "Fixes #<issue>"; other parts: "Part <k> of <n> for #<issue>">
 
   ## Summary
-  <one or two sentences>
+  <one or two sentences about this part>
 
   ## What changed
   <bullets, one per file>
@@ -206,10 +221,10 @@ flagged for human review because the file is protected, which is correct.
 
   Then add label `aw:pr-opened` to the issue and remove `aw:queued`.
 
-- **Validation still failing, or the issue is not implementable:** do not
-  open a pull request. Add label `aw:blocked` to the issue, remove
-  `aw:queued`, and add one comment that states the command you ran and the
-  last relevant error lines.
+- **A part still fails, the work needs more than `max_parts` parts, or the
+  issue is not implementable:** open no pull request. Add label `aw:blocked`
+  to the issue, remove `aw:queued`, and add one comment that states the part,
+  the command you ran, and the last relevant error lines.
 
 This run is started by `workflow_dispatch`, so every label and comment
 output must name the issue number explicitly (`item_number`). Marking an

@@ -35,10 +35,10 @@ steps:
     run: |
       mkdir -p /tmp/gh-aw
       gh issue list -R "$GITHUB_REPOSITORY" --label aw-demo --state all -L 200 --json number,state,body \
-        | jq '[.[] | {number, state, finding: ((.body // "") | capture("(?m)^Finding:\\s*(?<k>\\S+)").k // null)}
-              | select(.finding != null)]' > /tmp/gh-aw/existing-findings.json
+        | jq '[.[] | {number, state, findings: [(.body // "") | scan("(?m)^Finding:[ \\t]*(\\S+)")[0]]}
+              | select(.findings | length > 0)]' > /tmp/gh-aw/existing-findings.json
       echo "Existing finding keys:"
-      jq -r '.[] | "#\(.number) \(.state) \(.finding)"' /tmp/gh-aw/existing-findings.json
+      jq -r '.[] | "#\(.number) \(.state) \(.findings | join(" "))"' /tmp/gh-aw/existing-findings.json
 
 tools:
   github:
@@ -62,10 +62,10 @@ jobs:
             --json number --jq '.[].number' | while read -r number; do
             gh issue view "$number" -R "$GITHUB_REPOSITORY" --json body --jq '.body // ""' > /tmp/body.md
             if grep -q '<!-- aw-factory ' /tmp/body.md; then echo "#$number already stamped"; continue; fi
-            finding=$(grep -oP '^Finding:\s*\K\S+' /tmp/body.md | head -n1)
-            if [ -z "$finding" ]; then echo "::warning::#$number has no Finding line; not stamped"; continue; fi
-            marker=$(jq -cn --arg cycle "$CYCLE" --arg finding "$finding" --argjson issue "$number" \
-              '{v:1, cycle:$cycle, finding:$finding, issue:$issue, stack:null}')
+            findings=$(grep -oP '^Finding:\s*\K\S+' /tmp/body.md | jq -R . | jq -sc .)
+            if [ "$findings" = "[]" ]; then echo "::warning::#$number has no Finding line; not stamped"; continue; fi
+            marker=$(jq -cn --arg cycle "$CYCLE" --argjson findings "$findings" --argjson issue "$number" \
+              '{v:1, cycle:$cycle, finding:$findings[0], findings:$findings, issue:$issue, stack:null}')
             printf '\n\n<!-- aw-factory %s -->\n' "$marker" >> /tmp/body.md
             gh issue edit "$number" -R "$GITHUB_REPOSITORY" --body-file /tmp/body.md
             echo "Stamped #$number: $marker"
@@ -113,21 +113,29 @@ before creating issues; never second-guess an issue after creating it.
 ## Steps
 
 1. Read the tool-generated assessment files named in the README.
-2. Pick at most **three** in-scope findings, each verifiable with one focused
-   command. Prefer the smallest changes.
-3. Give each finding a **finding key**: `<rule id>@<project directory>`, for
+2. Give each finding a **finding key**: `<rule id>@<project directory>`, for
    example `Project.0002@src/NuGet.Services.Status`. A rule id can appear in
    several projects, so the project directory is required.
-4. Read `/tmp/gh-aw/existing-findings.json`. It lists the finding keys that
-   already have an issue (open or closed), and it is the only duplicate
-   check: do not search or read other issues. Skip every finding whose key is
-   listed. If the file is an empty list, nothing exists yet.
-5. For each remaining finding, create one issue with `temporary_id`
-   `aw_item1`, `aw_item2`, `aw_item3` in order, and no extra labels. Title: a
-   short imperative summary. Body, exactly:
+3. Read `/tmp/gh-aw/existing-findings.json`. Each entry lists the finding
+   keys (`findings`) that already have an issue, open or closed. It is the
+   only duplicate check: do not search or read other issues. Drop every
+   finding whose key is listed anywhere in it. An empty list means nothing
+   exists yet.
+4. **Group ordered findings.** When the same rule applies to several
+   projects and `project-graph.md` orders those projects (a project before
+   the projects that depend on it), make them **one** work item whose parts
+   follow that order. Example: `Project.0002` for the library, then for its
+   tests. Every other finding is its own work item.
+5. Pick at most **three** in-scope work items, each part verifiable with one
+   focused command. Prefer the smallest changes. Items beyond three wait for
+   the next intake run.
+6. Create one issue per work item with `temporary_id` `aw_item1`, `aw_item2`,
+   `aw_item3` in order, and no extra labels. Title: a short imperative
+   summary. Body, exactly:
 
    ```
    Finding: <finding key>
+   <one more "Finding: <key>" line per additional finding, in part order>
    Source: <path to the assessment file> (GitHub Copilot modernization)
 
    ## Problem
@@ -136,20 +144,25 @@ before creating issues; never second-guess an issue after creating it.
    ## Affected files
    <list>
 
+   ## Parts
+   <only for grouped items: "1. <finding key>: <what changes>", one per
+   part, in dependency order. Omit this section for a single finding.>
+
    ## Acceptance criteria
    <2-4 checkable bullets>
 
    ## Validation
-   <one command that runs on Linux with the .NET 10 SDK, e.g.
+   <one command per part (prefix "Part k:" for grouped items) that runs on
+   Linux with the .NET 10 SDK, e.g.
    `dotnet build src/NuGet.Services.Status/NuGet.Services.Status.csproj -c Release`
    or `dotnet test tests/NuGet.Services.Status.Tests/NuGet.Services.Status.Tests.csproj -c Release -f net10.0`>
    ```
 
-6. For **each** issue you created, dispatch `aw-worker` once, with
+7. For **each** issue you created, dispatch `aw-worker` once, with
    `depends-on` set to that issue's `create_issue` output id and inputs
    `{"issue_number": "#aw_itemN", "cycle": "${{ inputs.cycle }}"}`, where
    `aw_itemN` is that issue's temporary id. The workers run in parallel.
-7. If every in-scope finding already has an issue, create nothing and call
+8. If every in-scope finding already has an issue, create nothing and call
    `noop` with "All findings already have issues". If the assessment files are
    missing or contain no usable finding, create nothing and explain why with
    `noop`.
