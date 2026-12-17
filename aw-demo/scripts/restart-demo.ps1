@@ -52,16 +52,18 @@ function Start-WorkflowAndWait([string]$Workflow, [string[]]$Fields) {
     Write-Host "Watching $url"
     gh run watch $runId -R $Repo --exit-status --interval 10 | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "$Workflow run $runId did not succeed: $url" }
-    return $url
+    return [pscustomobject]@{ Url = $url; Number = (gh run view $runId -R $Repo --json number --jq .number) }
 }
 
 Write-Host "== Reset ($(if ($DryRun) { 'dry run' } else { 'apply' }))"
-$resetUrl = Start-WorkflowAndWait 'aw-reset.yml' @("dry_run=$($DryRun.IsPresent.ToString().ToLower())", 'restart_intake=false')
-Write-Host "Reset finished. The run summary lists every change: $resetUrl"
+$reset = Start-WorkflowAndWait 'aw-reset.yml' @("dry_run=$($DryRun.IsPresent.ToString().ToLower())", 'restart_intake=false')
+Write-Host "Reset finished. The run summary lists every change: $($reset.Url)"
 if ($DryRun) {
     Write-Host 'Dry run complete. Nothing was changed.'
     return
 }
+$cycle = "c$($reset.Number)"
+Write-Host "New demo cycle: $cycle"
 
 if ($Assess) {
     Write-Host '== Assessment (GitHub Copilot modernization)'
@@ -73,7 +75,7 @@ if ($Assess) {
         Copy-Item -Path (Join-Path $AssessmentOutput '*') -Destination $AssessmentTarget -Recurse -Force
         if (git status --porcelain -- 'aw-demo/assessment') {
             Write-Host 'The assessment changed. Intake reads it from main, so commit and push it, then run:'
-            Write-Host "  gh workflow run aw-intake.lock.yml -R $Repo --ref main"
+            Write-Host "  gh workflow run aw-intake.lock.yml -R $Repo --ref main -f cycle=$cycle"
             return
         }
         Write-Host 'Assessment unchanged from the committed copy.'
@@ -83,5 +85,5 @@ if ($Assess) {
 }
 
 Write-Host '== Intake'
-Invoke-Checked gh @('workflow', 'run', 'aw-intake.lock.yml', '-R', $Repo, '--ref', 'main')
+Invoke-Checked gh @('workflow', 'run', 'aw-intake.lock.yml', '-R', $Repo, '--ref', 'main', '-f', "cycle=$cycle")
 Write-Host 'Intake dispatched. Watch it in the Agentic Workflow Factory canvas.'
