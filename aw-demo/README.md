@@ -23,6 +23,8 @@ flowchart LR
 | Validation | `.github/workflows/status-lib-ci.yml` and `.github/workflows/pr-size.yml` |
 | Reset | `.github/workflows/aw-reset.yml` and `aw-demo/scripts/restart-demo.ps1` |
 | Data contract | `aw-demo/CONTRACT.md` (labels, marker, run names, branches) |
+| Config | `.github/aw-factory.json` (line budget, WIP, scope, caps, canvas values) |
+| Adopt on your repo | `aw-demo/ADOPT.md` (one-page checklist) |
 | Canvas | `.github/extensions/aw-factory/` (Copilot app, canvas id `aw-factory`) |
 
 ## One-time setup
@@ -38,15 +40,18 @@ flowchart LR
 
 ## Run the demo
 
-1. **Assessment (preparation).** It's already committed. To regenerate it,
-   run this from the repository root and then copy the output from
+1. **Assessment.** `AW Demo: Assessment` (`aw-assessment.yml`) publishes the
+   committed GitHub Copilot modernization output as the
+   `modernization-assessment` artifact and can start intake. Intake reads the
+   latest artifact and falls back to the committed copy. To regenerate the
+   tool output, run this locally from the repository root and then copy it from
    `.github/upgrades/assessments/net10.0/` into
    `aw-demo/assessment/copilot-modernization/`:
    `copilot --agent=upgrade-agent:upgrade --allow-all-tools --no-ask-user -p "Assess only <projects> for .NET 10"`
 2. **Start a cycle.** Run
    `gh workflow run aw-reset.yml -f dry_run=false -f restart_intake=true`.
-   The reset starts a new demo cycle `c<run number>` and dispatches intake
-   for it. To run intake on its own for an existing cycle:
+   The reset starts a new demo cycle `c<run number>` and dispatches the
+   assessment, which dispatches intake for it. To run intake on its own for an existing cycle:
    `gh workflow run aw-intake.lock.yml -f cycle=<cycle>`.
 3. **Intake.** It creates up to three `[modernize]` issues labeled
    `aw:queued` and `aw-cycle:<cycle>`, skipping findings that already have an
@@ -77,28 +82,35 @@ comment explaining why.
 Reset returns the demo to its starting state so you can run it again from
 the assessment. It only touches items labeled `aw-demo` in this repository:
 
-- cancels queued or running Intake and Worker runs
-- closes demo issues and agent PRs, then swaps their `aw-demo`/`aw:*` labels
+- first writes the outgoing cycle's summary (issue and PR counts, AIC and
+  tokens per run, links) to the run summary and the `aw-cycle-summary`
+  artifact
+- cancels queued or running Assessment, Intake, Worker and Stack CI runs
+- deletes demo issues when the optional `AW_RESET_ADMIN_TOKEN` secret (a
+  token for a repository admin) is set; otherwise closes them
+- closes agent PRs and remaining issues, then swaps their `aw-demo`/`aw:*` labels
   for `aw-demo-archived`, so intake no longer sees them as duplicates and the
   canvas starts empty
 - deletes the agent PRs' head branches
 - closes the failure-report issues gh-aw files for Intake and Worker runs and
   labels them `aw-demo-archived`
+- deletes published `modernization-assessment` artifacts (the assessment
+  output); with restart, the assessment is published again for the new cycle
 
-It doesn't change `main`, the assessment files, workflows, secrets, or
-repository settings, and it deletes nothing else. Running it twice is safe.
+It doesn't change `main`, the committed assessment files, workflows, secrets,
+or repository settings, and it deletes nothing else. Running it twice is safe.
 Each run lists every change in its run summary.
 
 | Goal | Command |
 |---|---|
 | Preview the reset (default) | `gh workflow run aw-reset.yml -f dry_run=true` |
 | Reset | `gh workflow run aw-reset.yml -f dry_run=false` |
-| Reset, then rerun intake | `gh workflow run aw-reset.yml -f dry_run=false -f restart_intake=true` |
+| Reset, then rerun assessment and intake | `gh workflow run aw-reset.yml -f dry_run=false -f restart_intake=true` |
 | Reset, regenerate the assessment, then rerun intake | `./aw-demo/scripts/restart-demo.ps1 -Assess` |
 
 `restart-demo.ps1` waits for the reset to finish before going on. With
 `-Assess`, it regenerates the assessment locally with GitHub Copilot
-modernization. Intake reads the assessment from `main`, so if the result
+modernization. The assessment workflow publishes it from `main`, so if the result
 differs from the committed copy, the script stops and asks you to commit it
 first. Add `-DryRun` to preview only.
 

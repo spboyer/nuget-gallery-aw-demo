@@ -8,8 +8,9 @@
      GitHub Copilot modernization and copies it into aw-demo/assessment/.
      Intake reads the assessment from main, so if it changed you must commit
      and push it before intake runs; the script stops and tells you.
-  3. Dispatches "AW Demo: Intake", which creates fresh issues and starts the
-     worker once.
+  3. Dispatches "AW Demo: Assessment", which publishes the
+     modernization-assessment artifact and then dispatches "AW Demo: Intake";
+     intake creates fresh issues and starts up to three workers.
 
   -DryRun only runs the reset as a dry run; its run summary lists what it
   would change.
@@ -74,8 +75,8 @@ if ($Assess) {
         if (-not (Test-Path $AssessmentOutput)) { throw "Assessment output not found at $AssessmentOutput" }
         Copy-Item -Path (Join-Path $AssessmentOutput '*') -Destination $AssessmentTarget -Recurse -Force
         if (git status --porcelain -- 'aw-demo/assessment') {
-            Write-Host 'The assessment changed. Intake reads it from main, so commit and push it, then run:'
-            Write-Host "  gh workflow run aw-intake.lock.yml -R $Repo --ref main -f cycle=$cycle"
+            Write-Host 'The assessment changed. AW Demo: Assessment publishes it from main, so commit and push it, then run:'
+            Write-Host "  gh workflow run aw-assessment.yml -R $Repo --ref main -f cycle=$cycle -f start_intake=true"
             return
         }
         Write-Host 'Assessment unchanged from the committed copy.'
@@ -84,6 +85,6 @@ if ($Assess) {
     }
 }
 
-Write-Host '== Intake'
-Invoke-Checked gh @('workflow', 'run', 'aw-intake.lock.yml', '-R', $Repo, '--ref', 'main', '-f', "cycle=$cycle")
-Write-Host 'Intake dispatched. Watch it in the Agentic Workflow Factory canvas.'
+Write-Host '== Assessment, then Intake'
+Invoke-Checked gh @('workflow', 'run', 'aw-assessment.yml', '-R', $Repo, '--ref', 'main', '-f', "cycle=$cycle", '-f', 'start_intake=true')
+Write-Host 'AW Demo: Assessment dispatched; it publishes the modernization-assessment artifact and starts intake. Watch it in the Agentic Workflow Factory canvas.'

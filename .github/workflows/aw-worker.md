@@ -67,10 +67,12 @@ steps:
         exit 1
       fi
       mkdir -p /tmp/gh-aw
+      cfg='{}'; [ -f .github/aw-factory.json ] && cfg=$(cat .github/aw-factory.json)
       gh issue view "$ISSUE" -R "$GITHUB_REPOSITORY" --json number,title,state,body,labels \
-        | jq --arg cycle "$CYCLE" '{number, title, state, body, labels: [.labels[].name], cycle: $cycle,
+        | jq --arg cycle "$CYCLE" --argjson cfg "$cfg" '{number, title, state, body, labels: [.labels[].name], cycle: $cycle,
             findings: [(.body // "") | scan("(?m)^Finding:[ \\t]*(\\S+)")[0]],
-            branch_prefix: "modernize/\($cycle)-i\(.number)-p", line_budget: 400, max_parts: 4}' > /tmp/gh-aw/work-item.json
+            branch_prefix: "modernize/\($cycle)-i\(.number)-p",
+            line_budget: ($cfg.lineBudget // $cfg.canvas.lineBudget // 400), max_parts: ($cfg.maxParts // 4)}' > /tmp/gh-aw/work-item.json
       jq 'del(.body)' /tmp/gh-aw/work-item.json
   - uses: actions/setup-dotnet@v6
     with:
