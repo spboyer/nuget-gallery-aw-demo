@@ -44,8 +44,6 @@ const GENERIC_ANNOTATION = /^Process completed with exit code \d+\.?$/i;
 // or issue that documents the marker (in backticks or a code block) has none.
 const MARKER_RE = /^<!--\s*aw-factory\s+(\{[\s\S]*?\})\s*-->/m;
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
-// The CONTRACT branch: <prefix><cycle>-i<issue>-p<part>, e.g. modernize/c12-i50-p2.
-const FACTORY_BRANCH_TAIL = String.raw`c\d+-i\d+-p\d+$`;
 const FACTORY_BOT_LOGINS = new Set(["github-actions", "github-actions[bot]", "app/github-actions"]);
 const LEGACY_FINDING_RE = /^Finding:\s*(\S+)/m;
 const FINDING_LINES_RE = /^Finding:\s*(\S+)/gm;
@@ -486,12 +484,14 @@ function mapGet(map, key, init) {
 
 // ---------------------------------------------------------------- PRs and CI
 
-// A factory PR is on a CONTRACT branch and was opened by the workflow token or
-// carries the demo label. Anything else (a maintainer PR, even one documenting the
-// marker) is ignored entirely: no cards, KPIs or lanes.
+// A factory PR has trusted provenance (opened by the workflow token, or carrying the
+// demo label, which needs triage rights) and a branch under the factory prefix. The
+// CONTRACT branch is <prefix><cycle>-i<issue>-p<part>; PRs from before the contract
+// sit on other branches under the prefix and render as legacy, no marker. A branch
+// name or marker alone is not provenance, so a maintainer PR (even one documenting
+// the marker) is ignored entirely: no cards, KPIs or lanes.
 export function isFactoryPr(pr, config = DEFAULT_CONFIG) {
-    const prefix = config.branchPrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (!new RegExp(`^${prefix}${FACTORY_BRANCH_TAIL}`).test(pr.headRefName ?? "")) return false;
+    if (!(pr.headRefName ?? "").startsWith(config.branchPrefix)) return false;
     return FACTORY_BOT_LOGINS.has(pr.author?.login) || labelNames(pr.labels).includes(config.labels.demo);
 }
 

@@ -122,16 +122,45 @@ test("parseMarker ignores marker examples in backticks and fenced code", () => {
     assert.equal(parseMarker(`\`\`\`\ncode\n\`\`\`\n${example}`).issue, 21, "a real marker after a closed fence still counts");
 });
 
-test("only CONTRACT-branch PRs from the workflow token or with the demo label are factory PRs", () => {
+test("factory PRs need workflow-token or demo-label provenance and a branch under the factory prefix", () => {
     const pr = (headRefName, login, labels = [], body = "") => ({ headRefName, author: { login }, labels: labels.map((name) => ({ name })), body });
     const markerExample = 'Docs for the contract:\n<!-- aw-factory {"v":1,"cycle":"c12","issue":50} -->\nand `<!-- aw-factory {...} -->`';
     assert.equal(isFactoryPr(pr("modernize/c12-i50-p2", "app/github-actions")), true);
     assert.equal(isFactoryPr(pr("modernize/c12-i50-p1", "github-actions[bot]")), true);
     assert.equal(isFactoryPr(pr("modernize/c12-i50-p1", "factory-app", ["aw-demo"])), true, "another bot, labeled");
+    assert.equal(isFactoryPr(pr("wave/c3-i7-p1", "app/github-actions"), mergeConfig({ branchPrefix: "wave/" })), true, "configured prefix");
+    // Pre-contract factory PRs (live #15: opened by the workflow token, later archived by reset).
+    assert.equal(isFactoryPr(pr("modernize/status-tests-net10-a8d98408a03a455b", "app/github-actions", ["aw-demo-archived"])), true, "pre-contract branch, workflow token");
+    assert.equal(isFactoryPr(pr("modernize/status-tests-net10-a8d98408", "factory-app", ["aw-demo"])), true, "pre-contract branch, labeled");
+    // Branch names and markers are not provenance.
     assert.equal(isFactoryPr(pr("spboyer-factory-canvas-v2", "spboyer", [], markerExample)), false, "a maintainer PR documenting the marker");
     assert.equal(isFactoryPr(pr("modernize/c12-i50-p1", "spboyer", [], markerExample)), false, "a contract branch alone is not enough");
-    assert.equal(isFactoryPr(pr("modernize/status-tests-net10-a8d98408", "app/github-actions", ["aw-demo"])), false, "pre-contract branch");
-    assert.equal(isFactoryPr(pr("wave/c3-i7-p1", "app/github-actions"), mergeConfig({ branchPrefix: "wave/" })), true, "configured prefix");
+    assert.equal(isFactoryPr(pr("modernize/status-tests-net10-a8d98408", "spboyer", [], markerExample)), false, "a prefixed branch alone is not enough");
+    assert.equal(isFactoryPr(pr("docs/readme", "app/github-actions")), false, "another workflow's PR outside the factory prefix");
+    assert.equal(isFactoryPr(pr("docs/readme", "spboyer", ["aw-demo"], markerExample)), false, "a labeled maintainer PR outside the factory prefix");
+});
+
+test("a pre-contract factory PR renders as legacy, no marker; a maintainer PR quoting a marker does not render", () => {
+    const now = "2026-01-05T00:30:00Z";
+    const ok = (value) => ({ ok: true, at: now, value });
+    const base = { title: "x", state: "OPEN", isDraft: false, baseRefName: "main", additions: 30, deletions: 4, createdAt: "2026-01-05T00:10:00Z", updatedAt: now, mergedAt: null, closedAt: null, statusCheckRollup: [] };
+    // Shaped like live PR #15 (pre-contract) and PR #16 (maintainer, real marker line in the body).
+    const legacy = { ...base, number: 15, url: "p/15", headRefName: "modernize/status-tests-net10-a8d98408a03a455b", author: { login: "app/github-actions" },
+        body: "Retargets the tests.\n\nFixes #11", labels: [], closingIssuesReferences: [{ number: 11 }] };
+    const maintainer = { ...base, number: 16, url: "p/16", headRefName: "spboyer-nuget-gallery-aw-demo", author: { login: "spboyer" },
+        body: 'Adds the cycle marker:\n<!-- aw-factory {"v":1,"cycle":"c1","issue":11} -->\nCloses #14', labels: [], closingIssuesReferences: [{ number: 14 }] };
+    const issue = { number: 11, title: "[modernize] Retarget Status.Tests", url: "u/11", state: "OPEN", body: "Finding: Project.0002@tests/Status.Tests", labels: [{ name: "aw-demo" }], createdAt: "2026-01-05T00:00:00Z" };
+    const state = buildState({ repo: "o/r", fetchedAt: now, jobs: {}, annotations: {}, runs: ok([]), issues: ok([issue]), prs: ok([legacy, maintainer]) });
+
+    const cards = state.stacks.stacks.flatMap((s) => s.prs);
+    assert.deepEqual(cards.map((p) => p.number), [15], "only the factory PR gets a card");
+    assert.deepEqual(cards[0].markerStatus, { state: "legacy", text: "Legacy, no marker" });
+    assert.deepEqual([cards[0].legacy, cards[0].issue, cards[0].issueVia, cards[0].part], [true, 11, "closing reference", null]);
+    assert.deepEqual([state.signals.throughput.prs, state.signals.throughput.merged], [1, 0]);
+    const item = state.items.items.find((i) => i.number === 11);
+    assert.deepEqual(item.prs.map((p) => p.number), [15]);
+    assert.ok(item.provenance.some((hop) => hop.kind === "pr" && hop.prNumber === 15 && hop.via === "closing reference"));
+    assert.ok(!item.provenance.some((hop) => hop.prNumber === 16));
 });
 
 test("a merged maintainer PR that documents the marker adds no cards or KPIs", () => {
