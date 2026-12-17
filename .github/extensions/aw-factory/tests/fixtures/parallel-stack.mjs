@@ -1,7 +1,10 @@
 // TEST FIXTURE — synthetic data, not from GitHub.
-// One demo cycle with three parallel worker runs, a two-part PR stack, a
-// blocked item, a legacy (pre-marker) item, a dedupe-skipped intake run and an
-// earlier cycle. Shapes match what data.mjs collects (gh issue/pr/run list,
+// One demo cycle with three parallel worker runs, a dedupe-skipped intake run
+// and an earlier cycle. The story: #21 retargets the library and then its tests
+// to net10.0 as a two-part PR stack; #22 upgrades Newtonsoft.Json (running);
+// #23 replaces deprecated xunit and is blocked by failing tests; #19 is a
+// legacy (pre-marker) item. #21's marker lists both target-framework findings
+// in "findings", a proposed optional v1 field for grouped items. Shapes match what data.mjs collects (gh issue/pr/run list,
 // the Actions jobs API, annotations, and slimmed `gh aw logs --json -v` records).
 // Used by tests/model.test.mjs and, for layout review only, by
 // `node preview.mjs --fixture tests/fixtures/parallel-stack.mjs`.
@@ -10,6 +13,47 @@ const BASE = Date.parse("2026-12-17T10:00:00Z");
 const at = (minutes) => new Date(BASE + minutes * 60_000).toISOString().replace(".000Z", "Z");
 const REPO = "contoso/modernize-demo";
 const runUrl = (id) => `https://github.com/${REPO}/actions/runs/${id}`;
+const blob = (path) => `https://github.com/${REPO}/blob/HEAD/${path}`;
+
+// Frontmatter excerpts shaped like the demo's gh-aw workflow sources.
+const INTAKE_SOURCE = `---
+name: "AW Demo: Intake"
+run-name: "AW Intake (\${{ inputs.cycle }})"
+engine: copilot
+model: router/economy
+timeout-minutes: 15
+steps:
+  - name: List existing finding keys
+    run: |
+      gh issue list --label aw-demo --json number,body
+safe-outputs:
+  create-issue:
+    max: 3
+    labels: [aw-demo, "aw:queued"]
+  dispatch-workflow:
+    workflows: [aw-worker]
+    max: 3
+---
+# Modernization intake
+`;
+const WORKER_SOURCE = `---
+name: "AW Demo: Worker"
+run-name: "AW Worker #\${{ inputs.issue_number }}"
+engine:
+  id: copilot
+  concurrency:
+    group: "gh-aw-copilot-aw-worker-\${{ inputs.issue_number }}"
+timeout-minutes: 30 # agent and validation
+safe-outputs:
+  create-pull-request:
+    max: 1
+    fallback-as-issue: false
+  add-labels:
+    allowed: ["aw:pr-opened", "aw:blocked"]
+    max: 1
+---
+# Worker
+`;
 // Per-workflow run numbers; an applied reset starts cycle "c<run number>".
 const RESET_RUN_NUMBERS = { 101: 6, 150: 7, 201: 8 };
 
@@ -74,7 +118,7 @@ const check = (name, workflowName, startMin, endMin, conclusion, jobId) => ({
 const ASSESSMENT_JSON = {
     settings: { targetId: "net10.0" },
     analysisEndTime: at(-2),
-    stats: { summary: { projects: 2, issues: 3, incidents: 4 }, charts: { severity: { Mandatory: 2, Optional: 1, Potential: 1, Information: 0 } } },
+    stats: { summary: { projects: 2, issues: 5, incidents: 5 }, charts: { severity: { Mandatory: 2, Optional: 1, Potential: 2, Information: 0 } } },
     projects: [
         {
             path: "src\\Status\\Status.csproj", issues: 2,
@@ -85,11 +129,12 @@ const ASSESSMENT_JSON = {
             ],
         },
         {
-            path: "tests\\Status.Tests\\Status.Tests.csproj", issues: 2,
+            path: "tests\\Status.Tests\\Status.Tests.csproj", issues: 3,
             properties: { appName: "Status.Tests", frameworks: ["net472"], totalApiScanned: 1114, isTestProject: true },
             ruleInstances: [
                 { ruleId: "NuGet.0005", projectPath: "tests\\Status.Tests\\Status.Tests.csproj", location: { label: "xunit 2.9.0", snippet: "xunit, 2.9.0", properties: { PackageId: "xunit" } } },
                 { ruleId: "Project.0002", projectPath: "tests\\Status.Tests\\Status.Tests.csproj", location: { snippet: "Current target framework: net472\nRecommended: net10.0" } },
+                { ruleId: "NuGet.0002", projectPath: "tests\\Status.Tests\\Status.Tests.csproj", location: { label: "Moq 4.18.4", snippet: "Moq, 4.18.4", properties: { PackageId: "Moq" } } },
             ],
         },
     ],
@@ -132,7 +177,7 @@ const annotations = {
     [jobs[206][1].id]: {
         ok: true, at: at(40), value: [
             { level: "failure", title: null, message: "Process completed with exit code 1." },
-            { level: "failure", title: null, message: "Validation failed: dotnet test reported 3 failing tests in Status.Tests after retargeting to net10.0. Labeled the issue aw:blocked." },
+            { level: "failure", title: null, message: "Validation failed: dotnet test reported 3 failing tests in Status.Tests after upgrading xunit to 2.9.3. Labeled the issue aw:blocked." },
         ],
     },
 };
@@ -151,9 +196,9 @@ const records = {
         { type: "create_issue", status: "success", number: 21, url: `https://github.com/${REPO}/issues/21`, fallback: false },
         { type: "create_issue", status: "success", number: 22, url: `https://github.com/${REPO}/issues/22`, fallback: false },
         { type: "create_issue", status: "success", number: 23, url: `https://github.com/${REPO}/issues/23`, fallback: false },
-        { type: "dispatch_workflow", status: "success", number: null, url: null, fallback: false },
-        { type: "dispatch_workflow", status: "success", number: null, url: null, fallback: false },
-        { type: "dispatch_workflow", status: "success", number: null, url: null, fallback: false },
+        { type: "dispatch_workflow", status: "success", number: null, url: null, fallback: false, runId: 204 },
+        { type: "dispatch_workflow", status: "success", number: null, url: null, fallback: false, runId: 205 },
+        { type: "dispatch_workflow", status: "success", number: null, url: null, fallback: false, runId: 206 },
     ]),
     202: record(202, "AW Demo: Assessment", "claude-sonnet-5.5", "medium", 6.4, [4200, 8800, 410000, 30500, 12], []),
     104: record(104, "AW Demo: Worker", "claude-sonnet-5.5", "high", 43.7, [3348, 10997, 1616853, 68797, 29], [
@@ -167,31 +212,31 @@ const records = {
 };
 
 const issues = [
-    issue(23, "Retarget Status.Tests to net10.0", 8.5, ["aw-demo", "aw:queued", "aw:blocked", "aw-cycle:c8"],
-        `${marker({ finding: "Project.0002@tests/Status.Tests", issue: 23 })}\nFinding: Project.0002@tests/Status.Tests`),
+    issue(23, "Replace deprecated xunit 2.9.0 with 2.9.3", 8.5, ["aw-demo", "aw:queued", "aw:blocked", "aw-cycle:c8"],
+        `Finding: NuGet.0005@tests/Status.Tests\n${marker({ finding: "NuGet.0005@tests/Status.Tests", issue: 23, stack: null })}`),
     issue(22, "Upgrade Newtonsoft.Json to 13.0.4", 8.4, ["aw-demo", "aw:queued", "aw-cycle:c8"],
-        `${marker({ finding: "NuGet.0002@src/Status", issue: 22 })}\nFinding: NuGet.0002@src/Status`),
-    issue(21, "Add net10.0 target to Status", 8.3, ["aw-demo", "aw:pr-opened", "aw-cycle:c8"],
-        `${marker({ finding: "Project.0002@src/Status", issue: 21, stack: { root: "main", position: 1, of: 2, base: "main" } })}\nFinding: Project.0002@src/Status`),
-    issue(19, "Replace deprecated xunit 2.9.0", -1, ["aw-demo", "aw:queued"], "Finding: NuGet.0005@tests/Status.Tests\nSource: assessment.csv"),
+        `Finding: NuGet.0002@src/Status\n${marker({ finding: "NuGet.0002@src/Status", issue: 22, stack: null })}`),
+    issue(21, "Retarget Status and Status.Tests to net10.0", 8.3, ["aw-demo", "aw:pr-opened", "aw-cycle:c8"],
+        `## Parts\nFinding: Project.0002@src/Status\nFinding: Project.0002@tests/Status.Tests\n${marker({ finding: "Project.0002@src/Status", findings: ["Project.0002@src/Status", "Project.0002@tests/Status.Tests"], issue: 21, stack: null })}`),
+    issue(19, "Upgrade Moq in Status.Tests", -1, ["aw-demo", "aw:queued"], "Finding: NuGet.0002@tests/Status.Tests\nSource: assessment.csv"),
     issue(10, "Upgrade Newtonsoft.Json", -98, ["aw-demo", "aw-cycle:c6"], `${marker({ cycle: "c6", finding: "NuGet.0002@src/Status", issue: 10 })}`, "CLOSED"),
 ];
 
 const prs = [
     {
-        number: 25, title: "Retarget Status tests to net10.0 (part 2 of 2)", state: "OPEN", isDraft: false,
-        body: `${marker({ finding: "Project.0002@src/Status", issue: 21, stack: { root: "main", position: 2, of: 2, base: "modernize/c8-i21-p1" } })}\nFixes #21`,
+        number: 25, title: "Retarget Status.Tests to net10.0 (part 2 of 2)", state: "OPEN", isDraft: false,
+        body: `Fixes #21\n${marker({ finding: "Project.0002@tests/Status.Tests", issue: 21, stack: { root: "main", position: 2, of: 2, base: "modernize/c8-i21-p1" } })}`,
         url: `https://github.com/${REPO}/pull/25`, headRefName: "modernize/c8-i21-p2", baseRefName: "modernize/c8-i21-p1",
         additions: 38, deletions: 20, createdAt: at(23.5), updatedAt: at(27), mergedAt: null, closedAt: null,
-        labels: [{ name: "aw-demo" }], closingIssuesReferences: [{ number: 21 }],
+        labels: [{ name: "aw-demo" }, { name: "aw-cycle:c8" }], closingIssuesReferences: [{ number: 21 }],
         statusCheckRollup: [check("Build and test Status", "Status library CI", 27, null, null, 9001), check("PR size", "PR size", 24, 24.3, "SUCCESS", 9002)],
     },
     {
         number: 24, title: "Add net10.0 target framework to Status (part 1 of 2)", state: "OPEN", isDraft: false,
-        body: marker({ finding: "Project.0002@src/Status", issue: 21, stack: { root: "main", position: 1, of: 2, base: "main" } }),
+        body: `Part 1 of 2 for #21\n${marker({ finding: "Project.0002@src/Status", issue: 21, stack: { root: "main", position: 1, of: 2, base: "main" } })}`,
         url: `https://github.com/${REPO}/pull/24`, headRefName: "modernize/c8-i21-p1", baseRefName: "main",
         additions: 12, deletions: 3, createdAt: at(23.4), updatedAt: at(29), mergedAt: null, closedAt: null,
-        labels: [{ name: "aw-demo" }], closingIssuesReferences: [],
+        labels: [{ name: "aw-demo" }, { name: "aw-cycle:c8" }], closingIssuesReferences: [],
         statusCheckRollup: [check("Build and test Status", "Status library CI", 25, 29, "SUCCESS", 9003), check("PR size", "PR size", 23.8, 24, "SUCCESS", 9004)],
     },
     {
@@ -217,7 +262,21 @@ export default {
         ciAnnotations: {},
         assessment: ok({
             source: "artifact", sourceLabel: "Artifact \"modernization-assessment\" from AW Demo: Assessment run 202 (fixture)", runId: 202,
-            json: ASSESSMENT_JSON, packages: { total: 22 }, links: [{ label: "Assessment run and artifact", url: runUrl(202) }], notes: [],
+            json: ASSESSMENT_JSON, packages: { total: 22 }, notes: [],
+            links: [
+                { kind: "run", label: "Assessment run and artifact", url: runUrl(202) },
+                { kind: "report", label: "Assessment report", url: blob("aw-demo/assessment/copilot-modernization/net10.0/assessment.md") },
+                { kind: "graph", label: "Project graph", url: blob("aw-demo/assessment/copilot-modernization/net10.0/assessment/project-graph.md") },
+                { kind: "packages", label: "Package details", url: blob("aw-demo/assessment/copilot-modernization/net10.0/assessment/nuget/aggregate-packages.md") },
+                { kind: "csv", label: "Findings CSV", url: blob("aw-demo/assessment/copilot-modernization/net10.0/assessment.csv") },
+            ],
+            tool: { name: "GitHub Copilot modernization", plugin: "upgrade-agent", version: "1.1.946", versionSource: "aw-demo/assessment/README.md" },
+        }),
+        configSource: { found: false, path: ".github/aw-factory.json", url: null, error: null },
+        workflowNames: ["AW Demo: Assessment", "AW Demo: Intake", "AW Demo: Worker", "AW Demo: Reset", "Status library CI", "PR size"],
+        policy: ok({
+            intake: { path: ".github/workflows/aw-intake.md", url: blob(".github/workflows/aw-intake.md"), text: INTAKE_SOURCE },
+            worker: { path: ".github/workflows/aw-worker.md", url: blob(".github/workflows/aw-worker.md"), text: WORKER_SOURCE },
         }),
         usage: { status: "ok", at: at(39), error: null, records, lineage: { 204: 203, 205: 203, 206: 203 }, attempted: {} },
     },

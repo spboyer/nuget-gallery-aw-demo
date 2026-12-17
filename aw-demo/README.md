@@ -61,9 +61,12 @@ flowchart LR
    different issues overlap; two runs for the same issue queue instead. To
    rerun one issue, run
    `gh workflow run aw-worker.lock.yml -f issue_number=<n> -f cycle=<cycle>`.
-5. **Observe.** Open the *Agentic Workflow Factory* canvas. Each issue moves
-   from Queued to Working to PR opened, with timing, validation, and links to
-   the issue, run, and PR.
+5. **Observe.** Open the *Agentic Workflow Factory* canvas, or run
+   `node .github/extensions/aw-factory/preview.mjs` and open
+   `http://127.0.0.1:4317/` in a browser. The station flow shows where work
+   sits, one lane per worker run shows them overlapping, stacked PRs show the
+   line budget and CI, and clicking anything opens its steps, model, tokens
+   and AI credits. See `.github/extensions/aw-factory/README.md`.
 6. **Inspect.** Open a PR and confirm the *Build and test NuGet.Services.Status*
    and *PR size* checks passed. A stacked issue has one PR per part, each
    based on the previous part. Package-version PRs change `Directory.Packages.props`, which
@@ -116,5 +119,5 @@ first. Add `-DryRun` to preview only.
 
 In the canvas, **Reset demo…** opens a confirmation dialog and then dispatches
 the same workflow; you can also choose to restart intake there. It's the
-canvas's only write action. Runs from before the latest applied reset are
-hidden, so the board shows a clean empty state.
+canvas's only write action. The board shows the current cycle; earlier cycles
+keep their run counts, PRs and AI credits under *Earlier cycles*.

@@ -3,9 +3,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fixture from "./fixtures/parallel-stack.mjs";
 import {
-    branchInfo, buildRunDetail, buildStacks, buildState, cycleFromLabels, deriveCycles, findingKey, intakeOutcome,
-    kindOf, legacyFindingKey, lineageFromLogs, mergeConfig, panelState, parseMarker, peakConcurrency, prChecks,
-    rollupUsage, shapePr, slimLogsRecord, usageOf, workerIssueFromTitle,
+    branchInfo, buildRunDetail, buildStacks, buildState, configFromFile, cycleFromLabels, deriveCycles, findingKey, findingLines, intakeOutcome,
+    kindOf, legacyFindingKey, lineageFromLogs, markerStatus, mergeConfig, panelState, parseFrontmatter, parseMarker, parseResetPlan,
+    peakConcurrency, policyOf, prChecks, rollupUsage, shapePr, slimLogsRecord, usageOf, workerIssueFromTitle, workerOutcome,
 } from "../model.mjs";
 
 const fixtureState = () => buildState({ ...fixture.raw, fixture: fixture.label });
@@ -13,9 +13,12 @@ const fixtureState = () => buildState({ ...fixture.raw, fixture: fixture.label }
 test("parseMarker reads a valid v1 marker with a stack", () => {
     const body = 'Intro\n<!-- aw-factory {"v":1,"cycle":"c7","finding":"Project.0002@src/Status","issue":21,"stack":{"root":"main","position":2,"of":2,"base":"modernize/c7-i21-p1"}} -->\nFixes #21';
     assert.deepEqual(parseMarker(body), {
-        v: 1, cycle: "c7", finding: "Project.0002@src/Status", issue: 21,
+        v: 1, cycle: "c7", finding: "Project.0002@src/Status", findings: null, issue: 21,
         stack: { root: "main", position: 2, of: 2, base: "modernize/c7-i21-p1" },
     });
+    const grouped = parseMarker('<!-- aw-factory {"v":1,"finding":"a@x","findings":["a@x","b@y"]} -->');
+    assert.deepEqual(grouped.findings, ["a@x", "b@y"]);
+    assert.equal(parseMarker('<!-- aw-factory {"v":1,"findings":["a@x",3]} -->').findings, null, "malformed findings are ignored");
 });
 
 test("parseMarker distinguishes absent, malformed, wrong version and impossible stacks", () => {
@@ -32,6 +35,27 @@ test("finding keys from the assessment match the legacy Finding line", () => {
     assert.equal(findingKey("NuGet.0002", "src/Status/Status.csproj"), "NuGet.0002@src/Status");
     assert.equal(legacyFindingKey("Some text\nFinding: NuGet.0005@tests/Status.Tests\nSource: x"), "NuGet.0005@tests/Status.Tests");
     assert.equal(legacyFindingKey("no finding here"), null);
+    assert.deepEqual(findingLines("## Parts\nFinding: a@src/Lib\nFinding: b@tests/Lib.Tests\nFinding: a@src/Lib"), ["a@src/Lib", "b@tests/Lib.Tests"], "one key per part, in order");
+});
+
+test("a missing marker is pending while its run is active, unstamped after it, and legacy without a cycle label", () => {
+    assert.equal(markerStatus(parseMarker('<!-- aw-factory {"v":1,"cycle":"c9"} -->'), "c9", true).state, "ok");
+    assert.equal(markerStatus(parseMarker("<!-- aw-factory {v:1} -->"), "c9", false).state, "invalid");
+    assert.equal(markerStatus(null, "c9", true).state, "pending");
+    assert.equal(markerStatus(null, "c9", false).state, "unstamped");
+    assert.equal(markerStatus(null, null, true).state, "legacy");
+
+    const now = "2026-01-05T00:10:00Z";
+    const ok = (value) => ({ ok: true, at: now, value });
+    const intake = { databaseId: 50, number: 50, workflowName: "AW Demo: Intake", displayTitle: "AW Intake (c9)", status: "in_progress", conclusion: null, createdAt: "2026-01-05T00:00:00Z", updatedAt: now };
+    const issue = (number, labels) => ({ number, title: "x", url: `u/${number}`, state: "OPEN", body: "Finding: a@src/Lib", labels: labels.map((name) => ({ name })), createdAt: "2026-01-05T00:05:00Z" });
+    const raw = { repo: "o/r", fetchedAt: now, prs: ok([]), jobs: {}, annotations: {}, issues: ok([issue(1, ["aw-demo", "aw-cycle:c9"]), issue(2, ["aw-demo"])]) };
+    const running = buildState({ ...raw, runs: ok([intake]) }).items;
+    assert.deepEqual(running.items.map((i) => [i.number, i.markerStatus.state, i.findingVia]), [[1, "pending", "Finding line"], [2, "legacy", "legacy Finding line"]]);
+    assert.equal(running.pendingCount, 1);
+    assert.equal(running.legacyCount, 1);
+    const finished = buildState({ ...raw, runs: ok([{ ...intake, status: "completed", conclusion: "success" }]) }).items;
+    assert.equal(finished.items[0].markerStatus.state, "unstamped");
 });
 
 test("cycle labels, branches and worker titles map work to items", () => {
@@ -49,6 +73,9 @@ test("cycle labels, branches and worker titles map work to items", () => {
 });
 
 test("mergeConfig accepts only well-formed overrides", () => {
+    const fromFile = configFromFile({ lineBudget: 300, wipLimit: 2, canvas: { wipLimit: 4 } });
+    assert.deepEqual([fromFile.lineBudget, fromFile.wipLimit], [300, 4], "top-level keys are shared with the PR size check; canvas overrides them");
+    assert.equal(configFromFile(null).lineBudget, 400);
     const config = mergeConfig({ wipLimit: 5, lineBudget: -1, branchPrefix: "", workflows: { ci: "Build" }, labels: { demo: "factory" } });
     assert.equal(config.wipLimit, 5);
     assert.equal(config.lineBudget, 400);
@@ -94,6 +121,24 @@ test("stacks order by marker position, or by following base branches", () => {
     assert.deepEqual(marked[0].prs.map((p) => p.number), [31, 30]);
     assert.equal(marked[0].of, 3);
     assert.equal(marked[0].complete, false, "two of three declared parts exist");
+
+    // The branch's -p<k> suffix wins over a marker that disagrees, and parts known from
+    // the issue's findings count toward the stack before every part has a PR.
+    const byBranch = buildStacks([pr(41, "modernize/c9-i5-p1", "main", m(2)), pr(42, "modernize/c9-i5-p2", "modernize/c9-i5-p1", m(1))], new Map([[5, 3]]));
+    assert.deepEqual(byBranch[0].prs.map((p) => [p.number, p.position]), [[41, 1], [42, 2]]);
+    assert.deepEqual([byBranch[0].of, byBranch[0].complete], [3, false]);
+});
+
+test("worker outcomes say what a finished run applied, including duplicate-guard no-ops", () => {
+    const run = { status: "completed", conclusion: "success", createdAt: "2026-01-05T00:10:00Z" };
+    const earlier = [{ number: 31, createdAt: "2026-01-05T00:05:00Z" }];
+    assert.deepEqual(workerOutcome({ ...run, safeOutputs: [{ type: "create_pull_request", status: "success", number: 31, url: "https://github.com/o/r/pull/31" }] }), { state: "success", text: "Opened PR #31" });
+    assert.equal(workerOutcome({ ...run, safeOutputs: [{ type: "noop", status: "success" }] }, earlier).text, "No-op: nothing to do; PR #31 was already open");
+    assert.equal(workerOutcome({ ...run, safeOutputs: [] }, earlier).text, "No safe outputs; PR #31 was already open");
+    assert.deepEqual(workerOutcome({ ...run, safeOutputs: [{ type: "add_labels", number: 34 }, { type: "add_comment", number: 34 }, { type: "remove_labels", number: 34 }] }), { state: "warning", text: "No PR; relabeled and commented on #34" });
+    assert.equal(workerOutcome({ ...run, safeOutputs: [{ type: "create_pull_request", status: "success", fallback: true, url: "https://github.com/o/r/issues/9" }] }).state, "warning");
+    assert.equal(workerOutcome({ ...run, safeOutputs: null }), null, "unknown until gh aw logs collects the run");
+    assert.equal(workerOutcome({ ...run, status: "in_progress", safeOutputs: [] }), null);
 });
 
 test("prChecks separates CI from the size check and reads status contexts", () => {
@@ -109,6 +154,52 @@ test("prChecks separates CI from the size check and reads status contexts", () =
     assert.equal(checks.ci.checks.length, 1, "checks from other workflows are not CI for the canvas");
     assert.equal(checks.size.state, "running");
     assert.deepEqual(prChecks({ statusCheckRollup: [] }).ci, { state: "none", checks: [] });
+    const approval = prChecks({ statusCheckRollup: [{ __typename: "CheckRun", name: "Build", workflowName: "Status library CI", status: "COMPLETED", conclusion: "ACTION_REQUIRED" }] });
+    assert.equal(approval.ci.state, "approval", "awaiting workflow approval is not a failure");
+});
+
+test("a CI run awaiting approval raises no andon or error, and the size check is reported missing only when absent", () => {
+    const now = "2026-01-05T00:10:00Z";
+    const ok = (value) => ({ ok: true, at: now, value });
+    const ci = { databaseId: 70, number: 70, workflowName: "Status library CI", displayTitle: "x", status: "completed", conclusion: "action_required", createdAt: "2026-01-05T00:01:00Z", updatedAt: "2026-01-05T00:01:00Z", headBranch: "modernize/c9-i1-p1" };
+    const raw = { repo: "o/r", fetchedAt: now, issues: ok([]), prs: ok([]), jobs: { 70: { ok: true, value: [] }, 71: { ok: true, value: [] } }, annotations: {}, runs: ok([ci, { ...ci, databaseId: 71, number: 71, conclusion: "failure" }]) };
+    const state = buildState({ ...raw, workflowNames: ["Status library CI"] });
+    assert.equal(state.signals.errors.count, 0, "CI health comes from PR checks, not from CI runs that never ran");
+    assert.equal(state.runs[70]?.andon ?? null, null);
+    assert.equal(state.config.sizeCheckFound, false);
+    assert.equal(buildState({ ...raw, workflowNames: ["Status library CI", "PR size"] }).config.sizeCheckFound, true);
+    assert.equal(buildState(raw).config.sizeCheckFound, null, "unknown when the workflow list was not read");
+});
+
+test("PR size is advisory, closed PRs end in their own stage, and a cancelled reset needs attention", () => {
+    const now = "2026-01-05T00:30:00Z";
+    const ok = (value) => ({ ok: true, at: now, value });
+    const check = (name, workflowName, conclusion) => ({ __typename: "CheckRun", name, workflowName, status: "COMPLETED", conclusion, startedAt: "2026-01-05T00:12:00Z", completedAt: "2026-01-05T00:14:00Z", detailsUrl: `https://x/${name}` });
+    const issue = (number) => ({ number, title: "x", url: `u/${number}`, state: "OPEN", body: "Finding: a@src/Lib", labels: [{ name: "aw-demo" }, { name: "aw-cycle:c9" }, { name: "aw:pr-opened" }], createdAt: "2026-01-05T00:05:00Z" });
+    const pr = (number, issueNumber, state, additions, sizeConclusion) => ({
+        number, title: "x", body: "", url: `p/${number}`, state, isDraft: false, headRefName: `modernize/c9-i${issueNumber}-p1`, baseRefName: "main",
+        additions, deletions: 0, createdAt: "2026-01-05T00:10:00Z", labels: [{ name: "aw-demo" }, { name: "aw-cycle:c9" }], closingIssuesReferences: [],
+        statusCheckRollup: [check("Build", "Status library CI", "SUCCESS"), check("PR size", "PR size", sizeConclusion)],
+    });
+    const reset = { databaseId: 80, number: 80, workflowName: "AW Demo: Reset", displayTitle: "AW Demo: Reset (apply + restart)", status: "completed", conclusion: "cancelled", createdAt: "2026-01-05T00:20:00Z", updatedAt: "2026-01-05T00:21:00Z" };
+    // A later dry run must not hide the interrupted reset.
+    const dryRun = { ...reset, databaseId: 81, number: 81, displayTitle: "AW Demo: Reset (dry run)", conclusion: "success", createdAt: "2026-01-05T00:25:00Z", updatedAt: "2026-01-05T00:26:00Z" };
+    const state = buildState({
+        repo: "o/r", fetchedAt: now, jobs: { 80: { ok: true, value: [] }, 81: { ok: true, value: [] } }, annotations: {}, runs: ok([dryRun, reset]),
+        issues: ok([issue(1), issue(2)]), prs: ok([pr(11, 1, "OPEN", 512, "FAILURE"), pr(12, 2, "CLOSED", 3, "SUCCESS")]),
+    });
+    const byNumber = Object.fromEntries(state.items.items.map((i) => [i.number, i]));
+    assert.equal(byNumber[1].stage, "review", "an over-budget PR with green CI still goes to review");
+    assert.equal(byNumber[2].stage, "pr-closed");
+    assert.equal(state.signals.errors.count, 0);
+    const stations = Object.fromEntries(state.stations.map((s) => [s.id, s]));
+    assert.notEqual(stations.ci.status, "stopped");
+    assert.match(stations.pr.andons[0].text, /PR #11 changes 512 lines/);
+    assert.match(stations.pr.andons[0].source, /advisory/);
+    const attention = state.narrative.attention.map((a) => a.text);
+    assert.ok(attention.includes("#11 over the 400-line budget (advisory)"));
+    assert.ok(attention.some((t) => /^Reset run 80 was cancelled/.test(t)));
+    assert.equal(state.overall, "attention", "needs-attention entries outrank delivered");
 });
 
 test("usageOf shows no tokens, not zero, when the agent never ran", () => {
@@ -201,7 +292,7 @@ test("fixture: parallel workers become side-by-side lanes with live step status"
     assert.deepEqual(state.lanes.lanes.map((l) => [l.runId, l.issue]), [[205, 22], [204, 21], [206, 23]]);
     assert.equal(state.lanes.busy, 1);
     assert.equal(state.lanes.peak.peak, 3);
-    assert.equal(state.lanes.lanes[0].statusText, "Running detection › Execute threat detection with AWF");
+    assert.equal(state.lanes.lanes[0].statusText, "Running: threat detection › Execute threat detection with AWF");
     assert.equal(state.signals.wip.busy, 1);
     const worker = state.stations.find((s) => s.id === "worker");
     assert.equal(worker.statusText, "3 runs this cycle");
@@ -237,6 +328,25 @@ test("fixture: items carry provenance, stages and legacy status", () => {
     assert.equal(linked.issue, 21);
 });
 
+test("fixture: the narrative says what runs now, what comes next and what needs attention", () => {
+    const { narrative } = fixtureState();
+    assert.deepEqual(narrative.now.map((n) => [n.text, n.open]), [
+        ["1 worker running (#22)", "run:205"],
+        ["1 issue queued (#19)", "station:queue"],
+        ["CI running on #25", "pr:25"],
+        ["#24 awaiting review", "pr:24"],
+    ]);
+    assert.equal(narrative.next, "Each worker opens its PR after threat detection passes");
+    assert.deepEqual(narrative.attention, [{ text: "#23 blocked (aw:blocked)", open: "item:23" }], "the blocked issue's failed run is not listed twice");
+});
+
+test("intake-to-worker lineage comes from dispatch_workflow run IDs when gh-aw lineage is absent", () => {
+    const records = { ...fixture.raw.usage.records, 203: { ...fixture.raw.usage.records[203], safeOutputs: [{ type: "dispatch_workflow", status: "success", runId: 206 }] } };
+    const state = buildState({ ...fixture.raw, usage: { ...fixture.raw.usage, records, lineage: {} } });
+    assert.equal(state.runs[206].dispatchedBy, 203);
+    assert.equal(state.runs[205].dispatchedBy, null);
+});
+
 test("fixture: the stack chains main -> PR 24 -> PR 25 with budget and CI per PR", () => {
     const state = fixtureState();
     assert.equal(state.stacks.stacks.length, 1, "the unrelated human PR is not a factory PR");
@@ -244,15 +354,20 @@ test("fixture: the stack chains main -> PR 24 -> PR 25 with budget and CI per PR
     assert.equal(stack.root, "main");
     assert.deepEqual(stack.prs.map((p) => [p.number, p.position, p.changed, p.ci.state, p.size.state]), [[24, 1, 15, "passed", "passed"], [25, 2, 58, "running", "passed"]]);
     assert.equal(stack.complete, true);
+    assert.deepEqual(stack.mergeOrder, [24, 25]);
+    assert.deepEqual(stack.prs.map((p) => p.mergesAfter), [null, 24], "part 2 is gated on part 1 merging");
     assert.equal(state.stations.find((s) => s.id === "review").statusText, "1 awaiting human review");
 });
 
-test("fixture: usage rolls up the current cycle only, with AIC per delivered PR", () => {
+test("fixture: usage rolls up the current cycle only, per opened PR and only per merged PR once one merges", () => {
     const state = fixtureState();
     const total = state.usage.total;
     assert.equal(Number(total.aic.toFixed(2)), 79.65);
     assert.deepEqual([total.measured, total.pending, total.noAgent, total.runs], [4, 1, 1, 6]);
-    assert.equal(Number(state.signals.aicPerPr.toFixed(3)), Number((79.65 / 2).toFixed(3)));
+    assert.equal(Number(state.signals.aicPerOpenedPr.toFixed(3)), Number((79.65 / 2).toFixed(3)));
+    assert.equal(state.signals.aicPerMergedPr, null, "nothing merged, so no per-merged-PR figure");
+    const merged = buildState({ ...fixture.raw, prs: { ...fixture.raw.prs, value: fixture.raw.prs.value.map((p) => p.number === 24 ? { ...p, state: "MERGED", mergedAt: p.updatedAt } : p) } });
+    assert.equal(Number(merged.signals.aicPerMergedPr.toFixed(2)), 79.65);
     assert.equal(state.usage.panel.status, "partial");
     assert.deepEqual(state.usage.byStage.map((r) => r.key), ["assessment", "intake", "worker"]);
     assert.equal(state.runs[209].usage.state, "no-agent");
@@ -277,11 +392,74 @@ test("fixture: earlier cycles keep separate totals; dry-run resets do not split 
 test("fixture: assessment comes from the labeled artifact with severity counts", () => {
     const { data, panel } = fixtureState().assessment;
     assert.equal(data.source, "artifact");
-    assert.equal(data.findings.length, 4);
+    assert.equal(data.findings.length, 5);
     assert.equal(data.apisAnalyzed, 2105);
-    assert.deepEqual(data.packages, { total: 22, flagged: 2 });
+    assert.deepEqual(data.packages, { total: 22, flagged: 3 });
+    assert.equal(data.tool.version, "1.1.946");
+    assert.deepEqual(data.findings.filter((f) => f.issue === 21).map((f) => f.key), ["Project.0002@src/Status", "Project.0002@tests/Status.Tests"], "a grouped item links every finding it covers");
     assert.equal(data.findings[0].severity, "Mandatory");
     assert.equal(panel.status, "ok");
+});
+
+test("fixture: the item evidence trail runs finding -> intake -> issue -> worker -> PRs with the item's own totals", () => {
+    const item = fixtureState().items.items.find((i) => i.number === 21);
+    assert.deepEqual(item.evidence.map((r) => r.hop), ["finding", "finding", "intake", "issue", "worker", "pr", "pr"]);
+    const [finding, , intake, , worker, part1, part2] = item.evidence;
+    assert.deepEqual([finding.severity, finding.ruleId, finding.file], ["Mandatory", "Project.0002", "src/Status/Status.csproj"]);
+    assert.match(finding.url, /assessment\.md$/, "findings link to the report, not the run");
+    assert.deepEqual([intake.runId, intake.sharedBy, intake.model], [203, 3, "claude-haiku-5.5"]);
+    assert.deepEqual([worker.runId, worker.model, worker.effort, worker.aic, worker.tokens], [204, "claude-sonnet-5.5", "high", 41.8, 7400 + 11800 + 1590000 + 70100]);
+    assert.deepEqual([part1.position, part1.of, part1.changed, part1.ci.state, part2.ci.state, part2.size.state], [1, 2, 15, "passed", "running", "passed"]);
+    assert.equal(item.totals.aic, 41.8, "worker runs only; the shared intake run is excluded");
+    assert.equal(item.totals.open, true);
+    assert.equal(item.totals.wallClockMs, Date.parse(fixture.raw.now) - Date.parse(item.createdAt));
+    const queued = fixtureState().items.items.find((i) => i.number === 19);
+    assert.deepEqual([queued.totals.aic, queued.totals.tokens, queued.totals.workerRuns], [null, null, 0], "no runs means no spend, not zero");
+});
+
+test("parseFrontmatter reads nested scalars and skips lists and block scalars", () => {
+    const fm = parseFrontmatter([
+        "---", "name: \"AW Demo: Worker\"", "engine:", "  id: copilot", "  model: router/balanced", "timeout-minutes: 30 # agent and validation",
+        "steps:", "  - name: Load", "    run: |", "      echo key: value", "safe-outputs:", "  create-pull-request:", "    max: 1", "    fallback-as-issue: false",
+        "  labels: [a, b]", "---", "# body: not frontmatter",
+    ].join("\n"));
+    assert.deepEqual(fm, {
+        name: "AW Demo: Worker", engine: { id: "copilot", model: "router/balanced" }, "timeout-minutes": 30, steps: {},
+        "safe-outputs": { "create-pull-request": { max: 1, "fallback-as-issue": false }, labels: "[a, b]" },
+    });
+    assert.equal(parseFrontmatter("no frontmatter"), null);
+});
+
+test("fixture: policy comes from the workflow sources, with observed models from gh-aw", () => {
+    const { policy } = fixtureState();
+    assert.equal(policy.status, "ok");
+    assert.deepEqual([policy.intake.model, policy.intake.maxIssues, policy.intake.maxDispatch, policy.intake.timeoutMinutes], ["router/economy", 3, 3, 15]);
+    assert.deepEqual([policy.worker.model, policy.worker.observedModels, policy.worker.maxPrs, policy.worker.timeoutMinutes, policy.worker.fallbackAsIssue], [null, ["claude-sonnet-5.5"], 1, 30, false]);
+    assert.deepEqual([policy.lineBudget, policy.wipLimit, policy.retries, policy.aicCaps], [400, 3, null, []]);
+    assert.equal(policy.worker.threatDetection, true);
+    assert.equal(policyOf({ ok: false, at: "t", error: "gh: 502" }, mergeConfig(), []).status, "unavailable");
+    const capped = policyOf({ ok: true, at: "t", value: { worker: { path: "w.md", text: "---\nsafe-outputs:\n  threat-detection: false\nmax-aic: 20\n---" } } }, mergeConfig(), []);
+    assert.equal(capped.status, "partial", "intake source missing");
+    assert.deepEqual(capped.aicCaps, [{ key: "max-aic", value: 20 }]);
+    assert.equal(capped.worker.threatDetection, false);
+});
+
+test("parseResetPlan counts the dry run's timestamped plan lines and ignores the echoed script", () => {
+    const log = [
+        "2026-12-17T02:32:39.1Z   core.info(`${dryRun ? \"[dry run] \" : \"\"}${description}`);",
+        "  core.info(`${dryRun ? \"[dry run] \" : \"\"}${description}`);",
+        "2026-12-17T02:32:40.1Z [dry run] Cancel AW Demo: Worker run 9 (in_progress)",
+        "2026-12-17T02:32:40.2Z [dry run] Close PR #30",
+        "2026-12-17T02:32:40.3Z [dry run] Delete branch modernize/c7-i28-p1 (head of PR #30)",
+        "2026-12-17T02:32:40.4Z [dry run] Relabel PR #30: remove aw-demo; add aw-demo-archived",
+        "2026-12-17T02:32:40.5Z [dry run] Close issue #28",
+        "2026-12-17T02:32:40.6Z [dry run] Relabel issue #28: remove aw-demo, aw:pr-opened; add aw-demo-archived",
+        "2026-12-17T02:32:40.7Z [dry run] Close workflow failure report #12",
+    ].join("\n");
+    const plan = parseResetPlan(log);
+    assert.equal(plan.actions.length, 7);
+    assert.deepEqual(plan.counts, { runs: 1, prs: 1, branches: 1, issues: 1, archived: 2, reports: 1, restart: 0, other: 0 });
+    assert.equal(parseResetPlan("2026-12-17T02:32:41Z Cleaning up orphan processes").nothing, true);
 });
 
 test("unavailable sources produce unavailable panels instead of empty ones", () => {

@@ -19,6 +19,9 @@ const actionHandlers = {
             fetchedAt: state.fetchedAt,
             overall: state.overall,
             cycle: { id: state.cycle.id, start: state.cycle.start },
+            now: state.narrative.now.map((n) => n.text),
+            next: state.narrative.next,
+            needsAttention: state.narrative.attention.map((n) => n.text),
             signals: {
                 queueDepth: state.signals.queueDepth,
                 workersBusy: `${state.signals.wip.busy} of ${state.signals.wip.limit}`,

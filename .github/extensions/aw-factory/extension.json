@@ -16,7 +16,7 @@
       "actions": [
         {
           "name": "refresh",
-          "description": "Re-read GitHub now and return the overall status, current cycle, golden signals, station status, AI-credit totals and any data errors."
+          "description": "Re-read GitHub now and return the overall status, current cycle, what is happening now and next, items needing attention, golden signals, station status, AI-credit totals and any data errors."
         }
       ]
     }

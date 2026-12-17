@@ -1,6 +1,9 @@
 // HTTP server shared by the Copilot canvas (extension.mjs) and the standalone
 // preview (preview.mjs). It listens on loopback only and serves the page,
-// /api/state, /api/run/<id> and the confirmed reset endpoint.
+// /api/state, /api/run/<id>, and the two-step reset: /api/reset dispatches a
+// dry run (action "preview") or, given a recent successful dry run and an
+// explicit confirmation, the real reset (action "apply");
+// /api/reset/preview/<id> returns the dry run's plan.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -10,6 +13,7 @@ import { buildRunDetail, buildState } from "./model.mjs";
 const HOST = "127.0.0.1";
 const MAX_BODY_BYTES = 1024;
 const RESET_CONFIRMATION = "reset";
+const PREVIEW_MAX_AGE_MS = 30 * 60_000;
 const pageUrl = new URL("./page.html", import.meta.url);
 
 async function readJson(req) {
@@ -29,6 +33,7 @@ function fixtureSource(fixture) {
         state: async () => buildState(raw),
         runDetail: async (id) => buildRunDetail(raw, id, fixture.audits?.[id] ?? { status: "unavailable", error: "No audit in this fixture" }),
         dispatchReset: async () => { throw new Error("Reset is disabled for fixture data"); },
+        resetPreview: async () => { throw new Error("Reset is disabled for fixture data"); },
     };
 }
 
@@ -62,18 +67,32 @@ export async function startServer({ repo, port = 0, fixture = null }) {
                 else json(res, 200, detail);
                 return;
             }
-            if (url.pathname === "/api/reset") {
-                if (!resetEnabled || req.method !== "POST" || req.headers["x-aw-reset-token"] !== token) {
+            const previewMatch = url.pathname.match(/^\/api\/reset\/preview\/(\d+)$/);
+            if (url.pathname === "/api/reset" || previewMatch) {
+                if (!resetEnabled || req.headers["x-aw-reset-token"] !== token || (previewMatch ? req.method !== "GET" : req.method !== "POST")) {
                     res.writeHead(403, { "Content-Type": "text/plain" }).end("Forbidden");
                     return;
                 }
+                if (previewMatch) {
+                    json(res, 200, await source.resetPreview(Number(previewMatch[1])));
+                    return;
+                }
                 const body = await readJson(req);
-                if (body.confirm !== RESET_CONFIRMATION) {
+                if (body.action === "preview") {
+                    json(res, 202, await source.dispatchReset({ dryRun: true, restartIntake: false }));
+                    return;
+                }
+                if (body.action !== "apply" || body.confirm !== RESET_CONFIRMATION) {
                     res.writeHead(400, { "Content-Type": "text/plain" }).end("Confirmation required");
                     return;
                 }
-                await source.dispatchReset({ restartIntake: body.restartIntake === true });
-                json(res, 202, { dispatched: true });
+                // Applying requires a recent, successful dry run of the same reset workflow.
+                const preview = Number.isInteger(body.previewRunId) ? await source.resetPreview(body.previewRunId) : null;
+                if (!preview?.dryRun || preview.conclusion !== "success" || !preview.plan || Date.now() - Date.parse(preview.updatedAt) > PREVIEW_MAX_AGE_MS) {
+                    res.writeHead(409, { "Content-Type": "text/plain" }).end("Preview the reset first: a successful dry run from the last 30 minutes is required");
+                    return;
+                }
+                json(res, 202, await source.dispatchReset({ dryRun: false, restartIntake: body.restartIntake === true }));
                 return;
             }
             if (url.pathname === "/") {

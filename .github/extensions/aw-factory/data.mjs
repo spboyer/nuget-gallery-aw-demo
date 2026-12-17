@@ -8,11 +8,16 @@ import { mkdir, readFile, readdir, writeFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-    buildRunDetail, buildState, deriveCycles, isFactoryPr, kindOf, lineageFromLogs,
-    mergeConfig, slimAudit, slimLogsRecord,
+    buildRunDetail, buildState, configFromFile, deriveCycles, isDryRun, isFactoryPr, kindOf, lineageFromLogs,
+    mergeConfig, parseResetPlan, slimAudit, slimLogsRecord,
 } from "./model.mjs";
 
 export const DEFAULT_REPO = "spboyer/nuget-gallery-aw-demo";
+const CONFIG_PATH = ".github/aw-factory.json";
+// This API version returns the dispatched run's ID.
+const DISPATCH_API_VERSION = "2026-03-10";
+const RESET_FIND_ATTEMPTS = 5;
+const RESET_FIND_DELAY_MS = 2000;
 
 const CACHE_VERSION = 1;
 const CORE_TTL_MS = 15_000;
@@ -138,6 +143,7 @@ class RepoCollector {
         this.usagePromise = null;
         this.lastUsageAttempt = 0;
         this.audits = new Map();        // runId -> { status, at, value, error }
+        this.resetPlans = new Map();    // dry-run reset runId -> parsed plan
         this.auditQueue = Promise.resolve();
         this.loaded = this.loadDisk();
     }
@@ -184,13 +190,62 @@ class RepoCollector {
 
     repoConfig(force) {
         return this.cached("config", SLOW_TTL_MS, async () => {
+            const source = { path: CONFIG_PATH, url: `https://github.com/${this.repo}/blob/HEAD/${CONFIG_PATH}` };
             try {
-                const text = await ghText(["api", "-H", "Accept: application/vnd.github.raw+json", `repos/${this.repo}/contents/.github/aw-factory.json`]);
-                return { ok: true, value: mergeConfig(JSON.parse(text)?.canvas), found: true };
+                const text = await ghText(["api", "-H", "Accept: application/vnd.github.raw+json", `repos/${this.repo}/contents/${CONFIG_PATH}`]);
+                return { ok: true, value: configFromFile(JSON.parse(text)), source: { ...source, found: true, error: null } };
             } catch (error) {
-                return { ok: isNotFound(error), value: mergeConfig(), found: false, error: isNotFound(error) ? null : error.message };
+                const missing = isNotFound(error);
+                return { ok: missing, value: mergeConfig(), source: { ...source, url: missing ? null : source.url, found: false, error: missing ? null : error.message } };
             }
         }, force);
+    }
+
+    rawFile(path) {
+        return ghText(["api", "-H", "Accept: application/vnd.github.raw+json", `repos/${this.repo}/contents/${path}`]);
+    }
+
+    defaultBranch() {
+        return this.cached("default-branch", WORKFLOWS_TTL_MS, async () => (await ghText(["api", `repos/${this.repo}`, "--jq", ".default_branch"])).trim() || "main");
+    }
+
+    // The intake and worker workflow sources (gh-aw .md next to each .lock.yml):
+    // their frontmatter is the factory's policy (models, timeouts, output limits).
+    policySources(workflows, config, force) {
+        return this.cached("policy", SLOW_TTL_MS, () => attempt("workflow sources", async () => {
+            const value = {};
+            await Promise.all([["intake", config.workflows.intake], ["worker", config.workflows.worker]].map(async ([kind, name]) => {
+                const lock = (workflows ?? []).find((w) => w.name === name && /\.lock\.ya?ml$/.test(w.path));
+                if (!lock) return;
+                const path = lock.path.replace(/\.lock\.ya?ml$/, ".md");
+                const url = `https://github.com/${this.repo}/blob/HEAD/${path}`;
+                try {
+                    value[kind] = { path, url, text: await this.rawFile(path) };
+                } catch (error) {
+                    value[kind] = { path, url, text: null, error: isNotFound(error) ? "workflow source not found" : error.message };
+                }
+            }));
+            return value;
+        }), force);
+    }
+
+    // Tool identity for the assessment header: config first, else the version the
+    // assessment README records for the plugin.
+    assessmentTool(config) {
+        const a = config.assessment;
+        return this.cached(`tool:${a.readmePath}`, SLOW_TTL_MS, async () => {
+            const tool = { name: a.tool, plugin: a.plugin, version: a.toolVersion, versionSource: a.toolVersion ? CONFIG_PATH : null };
+            if (tool.version || !a.readmePath || !a.plugin) return tool;
+            try {
+                const text = await this.rawFile(a.readmePath);
+                const escaped = a.plugin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                const version = text.match(new RegExp(`${escaped}\\b[^\\n]*?\\bv(\\d+(?:\\.\\d+){1,3})\\b`, "i"))?.[1];
+                if (version) Object.assign(tool, { version, versionSource: a.readmePath });
+            } catch (error) {
+                if (!isNotFound(error)) console.error(`aw-factory: ${a.readmePath}: ${error.message}`);
+            }
+            return tool;
+        });
     }
 
     workflows(force) {
@@ -201,7 +256,8 @@ class RepoCollector {
     }
 
     async fetchCore() {
-        const config = (await this.repoConfig()).value;
+        const repoConfig = await this.repoConfig();
+        const config = repoConfig.value;
         const [issues, prs, runs] = await Promise.all([
             attempt("issues", () => ghJson(["issue", "list", "-R", this.repo, "--label", config.labels.demo, "--state", "all", "-L", "100",
                 "--json", "number,title,state,labels,body,url,createdAt,updatedAt,closedAt"])),
@@ -210,7 +266,7 @@ class RepoCollector {
             attempt("workflow runs", () => ghJson(["run", "list", "-R", this.repo, "-L", String(RUN_LIMIT),
                 "--json", "databaseId,number,workflowName,displayTitle,status,conclusion,createdAt,startedAt,updatedAt,url,event,headBranch"])),
         ]);
-        return { config, issues, prs, runs };
+        return { config, configSource: repoConfig.source, issues, prs, runs };
     }
 
     async ensureJobs(runs, force) {
@@ -305,7 +361,7 @@ class RepoCollector {
             runId: run.databaseId,
             json,
             packages: deps?.packageGovernance ? { total: deps.packageGovernance.totalDistinctPackages ?? null } : null,
-            links: [{ label: "Assessment run and artifact", url: run.url }],
+            links: [{ kind: "run", label: "Assessment run and artifact", url: run.url }],
             notes: [],
         };
     }
@@ -334,10 +390,10 @@ class RepoCollector {
             json,
             packages,
             links: [
-                { label: "Assessment report", url: blob("assessment.md") },
-                { label: "Project graph", url: blob("assessment/project-graph.md") },
-                { label: "Package details", url: blob("assessment/nuget/aggregate-packages.md") },
-                { label: "Findings CSV", url: blob("assessment.csv") },
+                { kind: "report", label: "Assessment report", url: blob("assessment.md") },
+                { kind: "graph", label: "Project graph", url: blob("assessment/project-graph.md") },
+                { kind: "packages", label: "Package details", url: blob("assessment/nuget/aggregate-packages.md") },
+                { kind: "csv", label: "Findings CSV", url: blob("assessment.csv") },
             ],
             notes: [],
         };
@@ -450,7 +506,7 @@ class RepoCollector {
     }
 
     async assemble(force) {
-        const { config, issues, prs, runs } = await this.fetchCore();
+        const { config, configSource, issues, prs, runs } = await this.fetchCore();
         const runList = runs.ok ? runs.value : [];
         const workflows = await this.workflows(force);
         const start = deriveCycles(runList, config).at(-1).start;
@@ -458,11 +514,14 @@ class RepoCollector {
         const current = factory.filter((r) => AGENTIC_KINDS.includes(kindOf(r, config)) && (!start || r.createdAt >= start));
         const latestAssessment = factory.find((r) => kindOf(r, config) === "assessment");
         const jobRuns = [...new Set([...current.slice(0, JOB_FETCH_LIMIT), latestAssessment].filter(Boolean))];
-        const [assessment] = await Promise.all([
+        const [assessment, policy, tool] = await Promise.all([
             this.assessment(runList, config, force),
+            workflows.ok ? this.policySources(workflows.value, config, force) : workflows,
+            this.assessmentTool(config),
             this.ensureJobs(jobRuns, force),
             prs.ok ? this.ensureCiAnnotations(prs.value, config) : null,
         ]);
+        if (assessment.ok && assessment.value) assessment.value.tool = tool;
         if (runs.ok && workflows.ok) {
             this.maybeCollectUsage(runList, workflows.value, config);
             if (!this.usagePromise) this.warmAudits(runList, config);
@@ -471,8 +530,11 @@ class RepoCollector {
             repo: this.repo,
             fetchedAt: new Date().toISOString(),
             config,
+            configSource,
             issues, prs, runs,
             assessment,
+            policy,
+            workflowNames: workflows.ok ? workflows.value.map((w) => w.name) : null,
         };
     }
 
@@ -511,11 +573,53 @@ class RepoCollector {
 
     // The only write the canvas performs: dispatch the reset workflow, which does
     // the actual work on GitHub and records every change in its run summary.
-    async dispatchReset({ restartIntake }) {
+    // A dry run (the preview) changes nothing; the applied reset must follow a
+    // completed, successful dry run (checked by the server).
+    async dispatchReset({ dryRun, restartIntake }) {
         const config = (await this.repoConfig()).value;
-        await ghText(["workflow", "run", config.resetWorkflowFile, "-R", this.repo, "--ref", "main",
-            "-f", "dry_run=false", "-f", `restart_intake=${restartIntake ? "true" : "false"}`]);
+        const ref = await this.defaultBranch();
+        const since = Date.now();
+        const text = await ghText(["api", "-X", "POST", "-H", `X-GitHub-Api-Version: ${DISPATCH_API_VERSION}`,
+            `repos/${this.repo}/actions/workflows/${config.resetWorkflowFile}/dispatches`,
+            "-f", `ref=${ref}`, "-f", `inputs[dry_run]=${dryRun ? "true" : "false"}`,
+            "-f", `inputs[restart_intake]=${!dryRun && restartIntake ? "true" : "false"}`]);
         this.core = null;
+        let runId = null;
+        try { runId = JSON.parse(text || "null")?.workflow_run_id ?? null; } catch { runId = null; }
+        if (!runId) runId = await this.findDispatchedReset(config, dryRun, since);
+        return { runId, url: runId ? `https://github.com/${this.repo}/actions/runs/${runId}` : null };
+    }
+
+    // Older API versions return 204 without a run ID: find the run we just created.
+    async findDispatchedReset(config, dryRun, since) {
+        for (let attempt = 0; attempt < RESET_FIND_ATTEMPTS; attempt++) {
+            await new Promise((resolve) => setTimeout(resolve, RESET_FIND_DELAY_MS));
+            const runs = await ghJson(["run", "list", "-R", this.repo, "--workflow", config.resetWorkflowFile, "-L", "5",
+                "--json", "databaseId,displayTitle,createdAt"]);
+            const match = (runs ?? []).find((r) => Date.parse(r.createdAt) >= since - 10_000 && isDryRun(r) === dryRun);
+            if (match) return match.databaseId;
+        }
+        return null;
+    }
+
+    // Status of a dry-run reset and, once it completes, the plan it logged.
+    async resetPreview(runId) {
+        const config = (await this.repoConfig()).value;
+        const run = await ghJson(["api", `repos/${this.repo}/actions/runs/${runId}`]);
+        if (run?.path && !run.path.endsWith(`/${config.resetWorkflowFile}`)) throw new Error(`Run ${runId} is not a ${config.workflows.reset} run`);
+        const shaped = {
+            runId: run.id, url: run.html_url, title: run.display_title, status: run.status, conclusion: run.conclusion,
+            dryRun: isDryRun({ displayTitle: run.display_title }), createdAt: run.created_at, updatedAt: run.updated_at,
+        };
+        if (run.status !== "completed") return { ...shaped, plan: null };
+        if (run.conclusion !== "success") return { ...shaped, plan: null, error: `The dry run ${run.conclusion}` };
+        const cached = this.resetPlans.get(run.id);
+        if (cached) return { ...shaped, plan: cached };
+        const jobs = await ghJson(["api", `repos/${this.repo}/actions/runs/${run.id}/jobs`]);
+        const logs = await Promise.all((jobs?.jobs ?? []).map((j) => ghText(["api", `repos/${this.repo}/actions/jobs/${j.id}/logs`])));
+        const plan = parseResetPlan(logs.join("\n"));
+        this.resetPlans.set(run.id, plan);
+        return { ...shaped, plan };
     }
 }
 
