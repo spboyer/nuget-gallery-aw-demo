@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fixture from "./fixtures/parallel-stack.mjs";
 import {
     branchInfo, buildRunDetail, buildStacks, buildState, configFromFile, cycleFromLabels, deriveCycles, dispatchWaves, findingKey, findingLines, intakeOutcome,
-    kindOf, legacyFindingKey, lineageFromLogs, markerStatus, mergeConfig, panelState, parseCredits, parseFrontmatter, parseMarker, parseResetPlan,
+    isFactoryPr, kindOf, legacyFindingKey, lineageFromLogs, markerStatus, mergeConfig, panelState, parseCredits, parseFrontmatter, parseMarker, parseResetPlan,
     peakConcurrency, policyOf, prChecks, rollupUsage, shapePr, slimLogsRecord, stackCiIssueFromTitle, usageOf, workerIssueFromTitle, workerOutcome,
     toolRecommendation, packageChanges, deliveryOf,
 } from "../model.mjs";
@@ -111,6 +111,34 @@ test("parseMarker distinguishes absent, malformed, wrong version and impossible 
     assert.equal(parseMarker('<!-- aw-factory {"v":2} -->').invalid, true);
     assert.match(parseMarker('<!-- aw-factory {"cycle":"c1"} -->').reason, /version missing/);
     assert.match(parseMarker('<!-- aw-factory {"v":1,"stack":{"position":3,"of":2}} -->').reason, /exceeds/);
+});
+
+test("parseMarker ignores marker examples in backticks and fenced code", () => {
+    const example = '<!-- aw-factory {"v":1,"cycle":"c8","issue":21} -->';
+    assert.equal(parseMarker("Parses `<!-- aw-factory {...} -->` markers"), null);
+    assert.equal(parseMarker(`Example:\n\`\`\`html\n${example}\n\`\`\`\nDone`), null);
+    assert.equal(parseMarker(`~~~\n${example}\n~~~`), null);
+    assert.equal(parseMarker(`\`\`\`\nunclosed fence\n${example}`), null, "an unclosed fence runs to the end");
+    assert.equal(parseMarker(`\`\`\`\ncode\n\`\`\`\n${example}`).issue, 21, "a real marker after a closed fence still counts");
+});
+
+test("only CONTRACT-branch PRs from the workflow token or with the demo label are factory PRs", () => {
+    const pr = (headRefName, login, labels = [], body = "") => ({ headRefName, author: { login }, labels: labels.map((name) => ({ name })), body });
+    const markerExample = 'Docs for the contract:\n<!-- aw-factory {"v":1,"cycle":"c12","issue":50} -->\nand `<!-- aw-factory {...} -->`';
+    assert.equal(isFactoryPr(pr("modernize/c12-i50-p2", "app/github-actions")), true);
+    assert.equal(isFactoryPr(pr("modernize/c12-i50-p1", "github-actions[bot]")), true);
+    assert.equal(isFactoryPr(pr("modernize/c12-i50-p1", "factory-app", ["aw-demo"])), true, "another bot, labeled");
+    assert.equal(isFactoryPr(pr("spboyer-factory-canvas-v2", "spboyer", [], markerExample)), false, "a maintainer PR documenting the marker");
+    assert.equal(isFactoryPr(pr("modernize/c12-i50-p1", "spboyer", [], markerExample)), false, "a contract branch alone is not enough");
+    assert.equal(isFactoryPr(pr("modernize/status-tests-net10-a8d98408", "app/github-actions", ["aw-demo"])), false, "pre-contract branch");
+    assert.equal(isFactoryPr(pr("wave/c3-i7-p1", "app/github-actions"), mergeConfig({ branchPrefix: "wave/" })), true, "configured prefix");
+});
+
+test("a merged maintainer PR that documents the marker adds no cards or KPIs", () => {
+    const state = fixtureState();
+    assert.deepEqual([state.signals.throughput.prs, state.signals.throughput.merged], [2, 0]);
+    assert.equal(state.signals.aicPerMergedPr, null);
+    assert.ok(!state.stacks.stacks.some((s) => s.prs.some((p) => p.number === 9)));
 });
 
 test("finding keys from the assessment match the legacy Finding line", () => {
@@ -638,6 +666,19 @@ test("parseResetPlan counts the dry run's timestamped plan lines and ignores the
     assert.equal(plan.actions.length, 10);
     assert.deepEqual(plan.counts, { runs: 2, prs: 1, branches: 1, issues: 1, deletedIssues: 1, archived: 2, reports: 1, assessment: 1, restart: 0, other: 0 });
     assert.equal(parseResetPlan("2026-12-17T02:32:41Z Cleaning up orphan processes").nothing, true);
+});
+
+test("parseResetPlan reads plan lines from a log with ANSI colour codes", () => {
+    const log = [
+        "2026-12-17T05:49:45.2872954Z \x1b[36;1mset -euo pipefail\x1b[0m",
+        "2026-12-17T05:49:45.2875112Z \x1b[36;1m  core.info(`[dry run] ${description}`);\x1b[0m",
+        "2026-12-17T05:49:56.0867074Z [dry run] Close PR #56",
+        "2026-12-17T05:49:56.3042124Z \x1b[33m[dry run] Delete branch modernize/c12-i50-p2 (head of PR #56)\x1b[0m",
+    ].join("\n");
+    const plan = parseResetPlan(log);
+    assert.deepEqual(plan.actions.map((a) => a.text), ["Close PR #56", "Delete branch modernize/c12-i50-p2 (head of PR #56)"]);
+    assert.equal(plan.counts.prs, 1);
+    assert.equal(plan.counts.branches, 1);
 });
 
 test("unavailable sources produce unavailable panels instead of empty ones", () => {

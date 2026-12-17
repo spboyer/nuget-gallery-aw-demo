@@ -1269,8 +1269,13 @@ function renderResetDialog() {
   } else if (f.phase === "dispatching") {
     html = `<p class="small">${badge("Starting dry run", "blue", true)}</p>`;
   } else if (f.phase === "waiting") {
-    const slow = Date.now() - f.startedAt > RESET_SLOW_MS;
-    html = `<p class="small">${badge(f.status === "in_progress" ? "Dry run running" : "Dry run queued", "blue", true)} ${runLink} · ${dur(Date.now() - f.startedAt)}</p>${slow ? `<p class="small" style="color:var(--amber)">Taking longer than usual (runner queue). Still checking every ${RESET_POLL_MS / 1000}s; open ${runLink} to follow it.</p>` : ""}`;
+    const finished = f.status === "completed";
+    const problem = f.planError ?? f.lastError;
+    const slow = !finished && !problem && Date.now() - f.startedAt > RESET_SLOW_MS;
+    const label = finished ? "Reading the plan" : f.status === "in_progress" ? "Dry run running" : "Dry run queued";
+    html = `<p class="small">${badge(label, "blue", true)} ${runLink} · ${dur(Date.now() - f.startedAt)}</p>`
+      + (problem ? `<p class="small" style="color:var(--red)">${esc(problem)}. Retrying every ${RESET_POLL_MS / 1000}s; open ${runLink} to read its plan directly.</p>` : "")
+      + (slow ? `<p class="small" style="color:var(--amber)">Taking longer than usual (runner queue). Still checking every ${RESET_POLL_MS / 1000}s; open ${runLink} to follow it.</p>` : "");
   } else if (f.phase === "ready") {
     const c = f.plan.counts;
     // Rows marked optional (the assessment output) appear only when the plan includes them.
@@ -1311,11 +1316,11 @@ async function pollResetPreview() {
     if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
     const p = await res.json();
     if (resetFlow !== f) return;
-    f.status = p.status; f.url = p.url ?? f.url;
+    f.status = p.status; f.url = p.url ?? f.url; f.planError = p.planError ?? null; f.lastError = null;
     if (p.error) Object.assign(f, { phase: "failed", error: p.error });
     else if (p.plan) Object.assign(f, { phase: "ready", plan: p.plan });
   } catch (err) {
-    f.lastError = err.message;
+    f.lastError = `Could not check the dry run: ${err.message}`;
   }
   renderResetDialog();
   if (f.phase === "waiting") resetTimer = setTimeout(pollResetPreview, RESET_POLL_MS);

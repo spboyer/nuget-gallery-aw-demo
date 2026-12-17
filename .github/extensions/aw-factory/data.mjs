@@ -67,6 +67,20 @@ async function ghJson(args, options) {
     return JSON.parse(text || "null");
 }
 
+// Job logs carry ANSI colour codes. Newer gh refuses to print them without
+// --allow-escape-sequences, a flag older gh lacks, so add it only when gh asks for it.
+let logsNeedEscapeFlag = false;
+async function ghLog(path) {
+    const args = (allow) => ["api", ...(allow ? ["--allow-escape-sequences"] : []), path];
+    try {
+        return await ghText(args(logsNeedEscapeFlag));
+    } catch (error) {
+        if (logsNeedEscapeFlag || !error.message.includes("--allow-escape-sequences")) throw error;
+        logsNeedEscapeFlag = true;
+        return ghText(args(true));
+    }
+}
+
 async function attempt(label, fn) {
     const at = new Date().toISOString();
     try {
@@ -285,7 +299,7 @@ class RepoCollector {
             attempt("issues", () => ghJson(["issue", "list", "-R", this.repo, "--label", config.labels.demo, "--state", "all", "-L", "100",
                 "--json", "number,title,state,labels,body,url,createdAt,updatedAt,closedAt"])),
             attempt("pull requests", () => ghJson(["pr", "list", "-R", this.repo, "--state", "all", "-L", "60",
-                "--json", "number,title,state,body,url,headRefName,baseRefName,additions,deletions,createdAt,updatedAt,mergedAt,closedAt,labels,isDraft,statusCheckRollup,closingIssuesReferences"])),
+                "--json", "number,title,state,body,url,headRefName,baseRefName,additions,deletions,createdAt,updatedAt,mergedAt,closedAt,labels,isDraft,statusCheckRollup,closingIssuesReferences,author"])),
             attempt("workflow runs", () => ghJson(["run", "list", "-R", this.repo, "-L", String(RUN_LIMIT),
                 "--json", "databaseId,number,workflowName,displayTitle,status,conclusion,createdAt,startedAt,updatedAt,url,event,headBranch"])),
         ]);
@@ -727,8 +741,14 @@ class RepoCollector {
         if (shaped.conclusion !== "success") return { ...shaped, plan: null, error: `The dry run ${shaped.conclusion}` };
         const cached = this.resetPlans.get(shaped.runId);
         if (cached) return { ...shaped, plan: cached };
-        const jobs = await ghJson(["api", `repos/${this.repo}/actions/runs/${shaped.runId}/jobs`]);
-        const logs = await Promise.all((jobs?.jobs ?? []).map((j) => ghText(["api", `repos/${this.repo}/actions/jobs/${j.id}/logs`])));
+        let logs;
+        try {
+            const jobs = await ghJson(["api", `repos/${this.repo}/actions/runs/${shaped.runId}/jobs`]);
+            logs = await Promise.all((jobs?.jobs ?? []).map((j) => ghLog(`repos/${this.repo}/actions/jobs/${j.id}/logs`)));
+        } catch (error) {
+            // The run finished but its plan is unreadable for now: report that, keep polling.
+            return { ...shaped, plan: null, planError: `Could not read the dry run's log: ${error.message}` };
+        }
         const plan = parseResetPlan(logs.join("\n"));
         this.resetPlans.set(shaped.runId, plan);
         return { ...shaped, plan };

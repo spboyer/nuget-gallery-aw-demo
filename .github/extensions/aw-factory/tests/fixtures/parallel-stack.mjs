@@ -232,7 +232,7 @@ const prs = [
     {
         number: 25, title: "Retarget Status.Tests to net10.0 (part 2 of 2)", state: "OPEN", isDraft: false,
         body: `Fixes #21\n${marker({ finding: "Project.0002@tests/Status.Tests", issue: 21, stack: { root: "main", position: 2, of: 2, base: "modernize/c8-i21-p1" } })}`,
-        url: `https://github.com/${REPO}/pull/25`, headRefName: "modernize/c8-i21-p2", baseRefName: "modernize/c8-i21-p1",
+        url: `https://github.com/${REPO}/pull/25`, headRefName: "modernize/c8-i21-p2", baseRefName: "modernize/c8-i21-p1", author: { login: "app/github-actions", is_bot: true },
         additions: 38, deletions: 20, createdAt: at(23.5), updatedAt: at(27), mergedAt: null, closedAt: null,
         labels: [{ name: "aw-demo" }, { name: "aw-cycle:c8" }], closingIssuesReferences: [{ number: 21 }],
         statusCheckRollup: [check("Build and test Status", "Status library CI", 27, null, null, 9001), check("PR size", "PR size", 24, 24.3, "SUCCESS", 9002)],
@@ -240,13 +240,15 @@ const prs = [
     {
         number: 24, title: "Add net10.0 target framework to Status (part 1 of 2)", state: "OPEN", isDraft: false,
         body: `Part 1 of 2 for #21\n${marker({ finding: "Project.0002@src/Status", issue: 21, stack: { root: "main", position: 1, of: 2, base: "main" } })}`,
-        url: `https://github.com/${REPO}/pull/24`, headRefName: "modernize/c8-i21-p1", baseRefName: "main",
+        url: `https://github.com/${REPO}/pull/24`, headRefName: "modernize/c8-i21-p1", baseRefName: "main", author: { login: "app/github-actions", is_bot: true },
         additions: 12, deletions: 3, createdAt: at(23.4), updatedAt: at(29), mergedAt: null, closedAt: null,
         labels: [{ name: "aw-demo" }, { name: "aw-cycle:c8" }], closingIssuesReferences: [],
         statusCheckRollup: [check("Build and test Status", "Status library CI", 25, 29, "SUCCESS", 9003), check("PR size", "PR size", 23.8, 24, "SUCCESS", 9004)],
     },
     {
-        number: 9, title: "docs: unrelated human PR", state: "MERGED", isDraft: false, body: "", url: `https://github.com/${REPO}/pull/9`,
+        number: 9, title: "docs: unrelated human PR", state: "MERGED", isDraft: false, author: { login: "maintainer", is_bot: false },
+        body: "Documents the contract: parses `<!-- aw-factory {...} -->` markers.\n```\n<!-- aw-factory {\"v\":1,\"cycle\":\"c8\",\"issue\":21} -->\n```",
+        url: `https://github.com/${REPO}/pull/9`,
         headRefName: "docs", baseRefName: "main", additions: 5, deletions: 1, createdAt: at(1), updatedAt: at(2), mergedAt: at(2), closedAt: at(2),
         labels: [], closingIssuesReferences: [], statusCheckRollup: [],
     },

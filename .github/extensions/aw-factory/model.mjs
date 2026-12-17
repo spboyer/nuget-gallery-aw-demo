@@ -40,7 +40,13 @@ const SEVERITY_ORDER = ["Mandatory", "Potential", "Optional", "Information"];
 const WORKER_JOBS = ["agent", "detection", "safe_outputs"];
 const ACTIVE_RUN_STATES = ["in_progress", "queued", "waiting", "pending", "requested"];
 const GENERIC_ANNOTATION = /^Process completed with exit code \d+\.?$/i;
-const MARKER_RE = /<!--\s*aw-factory\s+(\{[\s\S]*?\})\s*-->/;
+// A marker is a real HTML comment starting a line, outside fenced code, so a PR
+// or issue that documents the marker (in backticks or a code block) has none.
+const MARKER_RE = /^<!--\s*aw-factory\s+(\{[\s\S]*?\})\s*-->/m;
+const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
+// The CONTRACT branch: <prefix><cycle>-i<issue>-p<part>, e.g. modernize/c12-i50-p2.
+const FACTORY_BRANCH_TAIL = String.raw`c\d+-i\d+-p\d+$`;
+const FACTORY_BOT_LOGINS = new Set(["github-actions", "github-actions[bot]", "app/github-actions"]);
 const LEGACY_FINDING_RE = /^Finding:\s*(\S+)/m;
 const FINDING_LINES_RE = /^Finding:\s*(\S+)/gm;
 const DRY_RUN_RE = /dry.?run/i;
@@ -83,8 +89,24 @@ export function configFromFile(json) {
 
 // The hidden marker is the machine-readable contract on factory issues and PRs.
 // Returns null when absent and { invalid, reason } when present but unreadable.
+function withoutFencedCode(text) {
+    const kept = [];
+    let fence = null;
+    for (const line of text.split(/\r?\n/)) {
+        const open = FENCE_RE.exec(line)?.[1];
+        if (fence) {
+            if (open && open[0] === fence[0] && open.length >= fence.length) fence = null;
+        } else if (open) {
+            fence = open;
+        } else {
+            kept.push(line);
+        }
+    }
+    return kept.join("\n");
+}
+
 export function parseMarker(body) {
-    const match = (body ?? "").match(MARKER_RE);
+    const match = withoutFencedCode(body ?? "").match(MARKER_RE);
     if (!match) return null;
     let value;
     try {
@@ -464,10 +486,13 @@ function mapGet(map, key, init) {
 
 // ---------------------------------------------------------------- PRs and CI
 
+// A factory PR is on a CONTRACT branch and was opened by the workflow token or
+// carries the demo label. Anything else (a maintainer PR, even one documenting the
+// marker) is ignored entirely: no cards, KPIs or lanes.
 export function isFactoryPr(pr, config = DEFAULT_CONFIG) {
-    return labelNames(pr.labels).includes(config.labels.demo)
-        || Boolean(parseMarker(pr.body))
-        || Boolean(pr.headRefName?.startsWith(config.branchPrefix));
+    const prefix = config.branchPrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (!new RegExp(`^${prefix}${FACTORY_BRANCH_TAIL}`).test(pr.headRefName ?? "")) return false;
+    return FACTORY_BOT_LOGINS.has(pr.author?.login) || labelNames(pr.labels).includes(config.labels.demo);
 }
 
 function checkName(c) {
@@ -1445,12 +1470,13 @@ const RESET_ACTION_KINDS = [
 ];
 // Only timestamped log lines count; the echoed script source also contains "[dry run]".
 const DRY_RUN_LINE = /^\d{4}-\d\d-\d\dT[\d:.]+Z \[dry run\] (.+)$/;
+const ANSI_ESCAPE = /\x1b\[[0-9;]*[A-Za-z]/g;
 
 // The plan a dry-run reset logged: one "[dry run] <action>" line per change it would make.
 export function parseResetPlan(log) {
     const actions = [];
     for (const line of String(log ?? "").split(/\r?\n/)) {
-        const m = DRY_RUN_LINE.exec(line.trimEnd());
+        const m = DRY_RUN_LINE.exec(line.replace(ANSI_ESCAPE, "").trimEnd());
         if (!m) continue;
         const text = m[1];
         actions.push({ kind: RESET_ACTION_KINDS.find(([re]) => re.test(text))?.[1] ?? "other", text });
