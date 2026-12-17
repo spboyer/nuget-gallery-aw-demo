@@ -34,6 +34,14 @@ engine:
     group: "gh-aw-copilot-aw-worker-${{ inputs.issue_number }}"
 timeout-minutes: 30
 
+# The .NET CLI first-run NuGet migration needs a writable XDG_RUNTIME_DIR
+# inside the agent sandbox; the pre-agent step creates it.
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  XDG_RUNTIME_DIR: /tmp/gh-aw/agent/xdg
+
 network:
   allowed:
     - defaults
@@ -64,6 +72,12 @@ steps:
   - uses: actions/setup-dotnet@v6
     with:
       global-json-file: global.json
+  - name: Warm the .NET SDK
+    run: |
+      mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
+      dotnet --info > /dev/null
+      dotnet restore src/NuGet.Services.Status/NuGet.Services.Status.csproj
+      dotnet restore tests/NuGet.Services.Status.Tests/NuGet.Services.Status.Tests.csproj
 
 # The sanitizer strips HTML comments written by the agent, so the canvas
 # marker is stamped here from deterministic data (inputs and branch names).
@@ -171,6 +185,21 @@ You may change only these files:
 Pull request creation refuses any other file. A change to
 `Directory.Packages.props` is expected for package-version findings; the PR is
 flagged for human review because the file is protected, which is correct.
+
+## Deprecated packages
+
+If a finding is a deprecated package (for example `NuGet.0005`), a newer
+version of the same package is not a fix when nuget.org deprecates it too.
+Use the package's deprecation `alternatePackage` instead. For `xunit`, every
+2.x version is deprecated as Legacy with alternate `xunit.v3`; migrate the
+Status tests to xunit.v3 following
+https://xunit.net/docs/getting-started/v3/migration: reference `xunit.v3`
+instead of `xunit`, use a 3.x `xunit.runner.visualstudio`, set the test
+project's `OutputType` to `Exe`, and fix any test code the migration needs.
+In `Directory.Packages.props` add the new package's line and update the
+runner's line; keep the old `xunit` line if other projects still use it.
+Validate with `dotnet test` on the Status test project. Do not force a split:
+if the change exceeds `line_budget`, split it as described below.
 
 ## Plan the parts
 
