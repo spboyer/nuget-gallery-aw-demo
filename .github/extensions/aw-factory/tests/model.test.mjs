@@ -6,6 +6,7 @@ import {
     branchInfo, buildRunDetail, buildStacks, buildState, configFromFile, cycleFromLabels, deriveCycles, dispatchWaves, findingKey, findingLines, intakeOutcome,
     kindOf, legacyFindingKey, lineageFromLogs, markerStatus, mergeConfig, panelState, parseCredits, parseFrontmatter, parseMarker, parseResetPlan,
     peakConcurrency, policyOf, prChecks, rollupUsage, shapePr, slimLogsRecord, stackCiIssueFromTitle, usageOf, workerIssueFromTitle, workerOutcome,
+    toolRecommendation, packageChanges, deliveryOf,
 } from "../model.mjs";
 
 const fixtureState = () => buildState({ ...fixture.raw, fixture: fixture.label });
@@ -29,6 +30,53 @@ test("configFromFile reads the shared .github/aw-factory.json shape and its canv
     assert.equal(config.assessment.committedPath, "docs/assessment");
     assert.equal(cycleFromLabels(["wave:w3"], config.labels.cyclePrefixes), "w3");
     assert.equal(mergeConfig().allowedFiles, null, "no scope declared, no path claim");
+});
+
+test("a delivered change that differs from the tool's recommendation is shown with nuget.org's reason", () => {
+    // Recorded from the assessment report and the diff of PR #47 (cycle c10).
+    const xunit = { location: { snippet: "xunit, 2.9.0\n\nRecommendation:\n\nThis package will only be updated for security issues.\nRemove xunit, and replace with new package xunit, 2.9.3", properties: { PackageId: "xunit", PackageVersion: "2.9.0", PackageNewVersion: null } } };
+    const rec = toolRecommendation(xunit);
+    assert.deepEqual(rec, { kind: "package", id: "xunit", from: "2.9.0", toId: "xunit", toVersion: "2.9.3" });
+    const files = [
+        { filename: "Directory.Packages.props", patch: "@@ -165,7 +165,8 @@\n-    <PackageVersion Include=\"xunit.runner.visualstudio\" Version=\"2.8.2\" />\n+    <PackageVersion Include=\"xunit.runner.visualstudio\" Version=\"3.0.2\" />\n+    <PackageVersion Include=\"xunit.v3\" Version=\"3.0.1\" />\n     <PackageVersion Include=\"xunit\" Version=\"2.9.0\" />" },
+        { filename: "tests/NuGet.Services.Status.Tests/NuGet.Services.Status.Tests.csproj", patch: "@@ -1,12 +1,15 @@\n-    <TargetFramework>net472</TargetFramework>\n+    <TargetFrameworks>net472;net10.0</TargetFrameworks>\n+    <PackageReference Include=\"Microsoft.NET.Test.Sdk\" />\n-    <PackageReference Include=\"xunit\" />\n+    <PackageReference Include=\"xunit.v3\" />" },
+    ];
+    const changes = packageChanges(files);
+    assert.deepEqual(changes.packages.map((c) => [c.id, c.from, c.to, c.added, c.removed]), [
+        ["Microsoft.NET.Test.Sdk", null, null, true, false],
+        ["xunit", null, null, false, true],
+        ["xunit.runner.visualstudio", "2.8.2", "3.0.2", false, false],
+        ["xunit.v3", null, "3.0.1", true, false],
+    ]);
+    assert.deepEqual(changes.framework, { from: "net472", to: "net472;net10.0" });
+    const deprecation = { deprecated: true, reasons: ["Legacy"], alternate: "xunit.v3" };
+    assert.deepEqual(deliveryOf(rec, changes, deprecation), {
+        kind: "package", tool: "xunit 2.9.3", delivered: "xunit.v3 3.0.1", matches: false, note: null,
+        reason: "per nuget.org deprecation metadata: xunit 2.9.3 is deprecated (Legacy); alternate xunit.v3",
+    });
+    const unexplained = deliveryOf(rec, changes, null);
+    assert.equal(unexplained.matches, false, "still shown as a divergence without metadata");
+    assert.equal(unexplained.reason, null, "no reason is invented");
+    const newtonsoft = { location: { snippet: "Remove Newtonsoft.Json, and replace with new package Newtonsoft.Json 13.0.4", properties: { PackageId: "Newtonsoft.Json", PackageVersion: "13.0.3", PackageNewVersion: "13.0.4" } } };
+    const bump = packageChanges([{ filename: "Directory.Packages.props", patch: "-    <PackageVersion Include=\"Newtonsoft.Json\" Version=\"13.0.3\" />\n+    <PackageVersion Include=\"Newtonsoft.Json\" Version=\"13.0.4\" />" }]);
+    assert.equal(deliveryOf(toolRecommendation(newtonsoft), bump, null).matches, true);
+    const tfm = deliveryOf({ kind: "framework", from: "net472", to: "net10.0" }, changes, null);
+    assert.deepEqual([tfm.matches, tfm.note], [true, "also keeps net472"]);
+    const list = deliveryOf({ kind: "framework", from: "net472;netstandard2.0", to: "net472;netstandard2.0;net10.0" }, { packages: [], framework: { from: "net472;netstandard2.0", to: "net472;netstandard2.0;net10.0" } }, null);
+    assert.deepEqual([list.matches, list.note], [true, null], "a recommended framework list matches as a set");
+    assert.equal(deliveryOf({ kind: "framework", from: "net472", to: "net10.0" }, { packages: [], framework: { from: "net472", to: "net8.0" } }, null).matches, false);
+});
+
+test("fixture: the assessment run publishes the committed report, so the station shows when the analysis ran", () => {
+    const state = fixtureState();
+    assert.equal(state.runs[202].publishesReport, undefined, "compact runs stay small");
+    const station = state.stations.find((s) => s.id === "assessment");
+    assert.equal(station.statusText, "Published upgrade-agent report");
+    assert.equal(station.analyzedAt, fixture.raw.assessment.value.json.analysisStartTime);
+    assert.equal(state.assessment.run.publishesReport, true);
+    assert.equal(buildRunDetail(fixture.raw, 202, null).report.analysisStart, fixture.raw.assessment.value.json.analysisStartTime);
+    const pr24 = state.items.items.find((i) => i.number === 21).evidence.find((r) => r.hop === "pr" && r.number === 24);
+    assert.deepEqual([pr24.delivery.tool, pr24.delivery.delivered, pr24.delivery.matches], ["net10.0", "net472;netstandard2.0;net10.0", true]);
 });
 
 test("Stack CI trigger runs are CI plumbing tied to an issue, never a worker lane", () => {

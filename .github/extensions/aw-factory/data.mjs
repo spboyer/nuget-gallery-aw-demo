@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
     buildRunDetail, buildState, configFromFile, deriveCycles, isDryRun, isFactoryPr, kindOf, lineageFromLogs,
-    mergeConfig, parseResetPlan, slimAudit, slimLogsRecord,
+    mergeConfig, parseResetPlan, slimAudit, slimLogsRecord, toolRecommendation,
 } from "./model.mjs";
 
 export const DEFAULT_REPO = "spboyer/nuget-gallery-aw-demo";
@@ -78,6 +78,27 @@ async function attempt(label, fn) {
 
 const isNotFound = (error) => /404|Not Found/i.test(error?.message ?? "");
 
+// Package versions and references live in these files.
+const PACKAGE_FILE_RE = /(\.(csproj|fsproj|vbproj|props|targets)|packages\.config)$/i;
+const NUGET_REGISTRATION = "https://api.nuget.org/v3/registration5-gz-semver2";
+const NUGET_TIMEOUT_MS = 15_000;
+
+async function fetchJson(url) {
+    const response = await fetch(url, { signal: AbortSignal.timeout(NUGET_TIMEOUT_MS), headers: { "User-Agent": "aw-factory-canvas" } });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.json();
+}
+
+// Reads the catalog entry's deprecation block: reasons and the alternate package.
+async function nugetDeprecation(id, version) {
+    const leaf = await fetchJson(`${NUGET_REGISTRATION}/${encodeURIComponent(id.toLowerCase())}/${encodeURIComponent(version.toLowerCase())}.json`);
+    const entry = typeof leaf.catalogEntry === "string" ? await fetchJson(leaf.catalogEntry) : leaf.catalogEntry;
+    const dep = entry?.deprecation;
+    return dep
+        ? { deprecated: true, reasons: Array.isArray(dep.reasons) ? dep.reasons : [], alternate: dep.alternatePackage?.id ?? null }
+        : { deprecated: false, reasons: [], alternate: null };
+}
+
 async function findFile(dir, name, depth = 4) {
     let entries;
     try {
@@ -143,6 +164,8 @@ class RepoCollector {
         this.usagePromise = null;
         this.lastUsageAttempt = 0;
         this.audits = new Map();        // runId -> { status, at, value, error }
+        this.prFiles = new Map();       // "number@updatedAt" -> { ok, at, value: [{ filename, patch }] }
+        this.deprecations = new Map();  // "id@version" -> { ok, at, value: { deprecated, reasons, alternate } }
         this.resetPlans = new Map();    // dry-run reset runId -> parsed plan
         this.auditQueue = Promise.resolve();
         this.loaded = this.loadDisk();
@@ -300,6 +323,56 @@ class RepoCollector {
             });
             if (result.ok) this.annotations.set(job.id, result);
         }));
+    }
+
+    // Package and project-file diffs of the current cycle's factory PRs, so the
+    // trail can compare what was delivered with what the tool recommended.
+    async ensurePrFiles(prs, config, start) {
+        const wanted = prs.filter((p) => isFactoryPr(p, config) && (!start || Date.parse(p.createdAt) >= Date.parse(start)));
+        const out = {};
+        await Promise.all(wanted.map(async (pr) => {
+            const key = `${pr.number}@${pr.updatedAt}`;
+            let hit = this.prFiles.get(key);
+            if (!hit || (!hit.ok && Date.now() - Date.parse(hit.at) > SLOW_TTL_MS)) {
+                const at = new Date().toISOString();
+                try {
+                    const files = await ghJson(["api", `repos/${this.repo}/pulls/${pr.number}/files?per_page=100`]);
+                    hit = { ok: true, at, value: (files ?? []).filter((f) => PACKAGE_FILE_RE.test(f.filename)).map((f) => ({ filename: f.filename, patch: f.patch ?? "" })) };
+                } catch (error) {
+                    hit = { ok: false, at, error: `PR #${pr.number} files: ${error.message}` };
+                }
+                this.prFiles.set(key, hit);
+            }
+            out[pr.number] = hit;
+        }));
+        return out;
+    }
+
+    // nuget.org deprecation metadata for each package version the tool recommends.
+    // Public data; cached for the life of the process.
+    async ensureDeprecations(json) {
+        const targets = new Map();
+        for (const project of json?.projects ?? []) {
+            for (const instance of project.ruleInstances ?? []) {
+                const rec = toolRecommendation(instance);
+                if (rec?.kind === "package" && rec.toId && rec.toVersion) targets.set(`${rec.toId.toLowerCase()}@${rec.toVersion.toLowerCase()}`, rec);
+            }
+        }
+        const out = {};
+        await Promise.all([...targets].map(async ([key, rec]) => {
+            let hit = this.deprecations.get(key);
+            if (!hit || (!hit.ok && Date.now() - Date.parse(hit.at) > SLOW_TTL_MS)) {
+                const at = new Date().toISOString();
+                try {
+                    hit = { ok: true, at, value: await nugetDeprecation(rec.toId, rec.toVersion) };
+                } catch (error) {
+                    hit = { ok: false, at, error: `nuget.org ${key}: ${error.message}` };
+                }
+                this.deprecations.set(key, hit);
+            }
+            out[key] = hit;
+        }));
+        return out;
     }
 
     async ensureCiAnnotations(prs, config) {
@@ -534,14 +607,16 @@ class RepoCollector {
         const current = factory.filter((r) => AGENTIC_KINDS.includes(kindOf(r, config)) && (!start || r.createdAt >= start));
         const latestAssessment = factory.find((r) => kindOf(r, config) === "assessment");
         const jobRuns = [...new Set([...current.slice(0, JOB_FETCH_LIMIT), latestAssessment].filter(Boolean))];
-        const [assessment, policy, tool] = await Promise.all([
+        const [assessment, policy, tool, , , prFiles] = await Promise.all([
             this.assessment(runList, config, force),
             workflows.ok ? this.policySources(workflows.value, config, force) : workflows,
             this.assessmentTool(config),
             this.ensureJobs(jobRuns, force),
             prs.ok ? this.ensureCiAnnotations(prs.value, config) : null,
+            prs.ok ? this.ensurePrFiles(prs.value, config, start) : {},
         ]);
         if (assessment.ok && assessment.value) assessment.value.tool = tool;
+        const deprecations = assessment.ok && assessment.value ? await this.ensureDeprecations(assessment.value.json) : {};
         if (runs.ok && workflows.ok) {
             this.maybeCollectUsage(runList, workflows.value, config);
             if (!this.usagePromise) this.warmAudits(runList, config, workflows.value);
@@ -554,6 +629,8 @@ class RepoCollector {
             issues, prs, runs,
             assessment,
             policy,
+            prFiles,
+            deprecations,
             workflowNames: workflows.ok ? workflows.value.map((w) => w.name) : null,
         };
     }

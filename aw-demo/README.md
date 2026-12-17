@@ -117,7 +117,8 @@ modernization. The assessment workflow publishes it from `main`, so if the resul
 differs from the committed copy, the script stops and asks you to commit it
 first. Add `-DryRun` to preview only.
 
-In the canvas, **Reset demo…** opens a confirmation dialog and then dispatches
-the same workflow; you can also choose to restart intake there. It's the
-canvas's only write action. The board shows the current cycle; earlier cycles
-keep their run counts, PRs and AI credits under *Earlier cycles*.
+In the canvas, **Reset demo…** first previews the reset with a dry run and
+shows its plan, then dispatches the same workflow after you confirm; you can
+also choose to restart intake there. It's the canvas's only write action. The
+board shows the current cycle; earlier cycles keep their run counts, PRs and AI
+credits under *Earlier cycles*.

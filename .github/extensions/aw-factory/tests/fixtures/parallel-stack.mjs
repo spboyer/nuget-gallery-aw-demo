@@ -120,24 +120,26 @@ const check = (name, workflowName, startMin, endMin, conclusion, jobId) => ({
 
 const ASSESSMENT_JSON = {
     settings: { targetId: "net10.0" },
-    analysisEndTime: at(-2),
+    // The tool ran well before this cycle; the assessment workflow only publishes its output.
+    analysisStartTime: at(-720),
+    analysisEndTime: at(-719.8),
     stats: { summary: { projects: 2, issues: 5, incidents: 5 }, charts: { severity: { Mandatory: 2, Optional: 1, Potential: 2, Information: 0 } } },
     projects: [
         {
             path: "src\\Status\\Status.csproj", issues: 2,
             properties: { appName: "Status", frameworks: ["net472", "netstandard2.0"], totalApiScanned: 991, isTestProject: false },
             ruleInstances: [
-                { ruleId: "NuGet.0002", projectPath: "src\\Status\\Status.csproj", location: { label: "Newtonsoft.Json 13.0.3", snippet: "Newtonsoft.Json, 13.0.3", properties: { PackageId: "Newtonsoft.Json" } } },
-                { ruleId: "Project.0002", projectPath: "src\\Status\\Status.csproj", location: { snippet: "Current target framework: net472;netstandard2.0\nRecommended: net472;netstandard2.0;net10.0" } },
+                { ruleId: "NuGet.0002", projectPath: "src\\Status\\Status.csproj", location: { label: "Newtonsoft.Json 13.0.3", snippet: "Newtonsoft.Json, 13.0.3\n\nRecommendation:\n\nRemove Newtonsoft.Json, and replace with new package Newtonsoft.Json 13.0.4", properties: { PackageId: "Newtonsoft.Json", PackageVersion: "13.0.3", PackageNewVersion: "13.0.4" } } },
+                { ruleId: "Project.0002", projectPath: "src\\Status\\Status.csproj", location: { snippet: "Current target framework: net472;netstandard2.0\nRecommended target framework: net10.0", properties: { CurrentTargetFramework: "net472;netstandard2.0", RecommendedTargetFramework: "net10.0" } } },
             ],
         },
         {
             path: "tests\\Status.Tests\\Status.Tests.csproj", issues: 3,
             properties: { appName: "Status.Tests", frameworks: ["net472"], totalApiScanned: 1114, isTestProject: true },
             ruleInstances: [
-                { ruleId: "NuGet.0005", projectPath: "tests\\Status.Tests\\Status.Tests.csproj", location: { label: "xunit 2.9.0", snippet: "xunit, 2.9.0", properties: { PackageId: "xunit" } } },
-                { ruleId: "Project.0002", projectPath: "tests\\Status.Tests\\Status.Tests.csproj", location: { snippet: "Current target framework: net472\nRecommended: net10.0" } },
-                { ruleId: "NuGet.0002", projectPath: "tests\\Status.Tests\\Status.Tests.csproj", location: { label: "Moq 4.18.4", snippet: "Moq, 4.18.4", properties: { PackageId: "Moq" } } },
+                { ruleId: "NuGet.0005", projectPath: "tests\\Status.Tests\\Status.Tests.csproj", location: { label: "xunit 2.9.0", snippet: "xunit, 2.9.0\n\nRecommendation:\n\nRemove xunit, and replace with new package xunit, 2.9.3", properties: { PackageId: "xunit", PackageVersion: "2.9.0", PackageNewVersion: null } } },
+                { ruleId: "Project.0002", projectPath: "tests\\Status.Tests\\Status.Tests.csproj", location: { snippet: "Current target framework: net472\nRecommended target framework: net10.0", properties: { CurrentTargetFramework: "net472", RecommendedTargetFramework: "net10.0" } } },
+                { ruleId: "NuGet.0002", projectPath: "tests\\Status.Tests\\Status.Tests.csproj", location: { label: "Moq 4.18.4", snippet: "Moq, 4.18.4", properties: { PackageId: "Moq", PackageVersion: "4.18.4", PackageNewVersion: "4.20.72" } } },
             ],
         },
     ],
@@ -158,7 +160,7 @@ const runs = [
     run(205, "AW Demo: Worker", "AW Worker #22", 9.25, null, null),
     run(204, "AW Demo: Worker", "AW Worker #21", 9.2, 24.5, "success"),
     run(203, "AW Demo: Intake", "AW Intake (c8)", 3, 9, "success"),
-    run(202, "AW Demo: Assessment", "AW Assessment (c8)", -4.5, 2, "success"),
+    run(202, "AW Demo: Assessment", "AW Assessment (c8)", -4.5, -4.25, "success"),
     run(201, "AW Demo: Reset", "AW Demo: Reset (apply + restart)", -5, -4.6, "success"),
     run(150, "AW Demo: Reset", "AW Demo: Reset (dry run)", -20, -19.5, "success"),
     run(104, "AW Demo: Worker", "AW Demo: Worker", -80, -73, "success"),
@@ -174,7 +176,7 @@ const jobs = {
     204: agenticJobs(204, [["activation", 9.5, 9.9, "success"], ["agent", 10.1, 21, "success"], ["detection", 21.2, 22.5, "success"], ["safe_outputs", 22.7, 23.6, "success"], ["conclusion", 23.8, 24.4, "success"]]),
     203: agenticJobs(203, [["activation", 3.3, 3.7, "success"], ["agent", 3.9, 7.4, "success"], ["detection", 7.5, 8.2, "success"], ["safe_outputs", 8.3, 8.8, "success"]]),
     // Plain Actions: publishes the committed Copilot modernization output, no model in CI.
-    202: agenticJobs(202, [["Publish modernization assessment", -4.3, 1.9, "success"]]),
+    202: agenticJobs(202, [["Publish modernization assessment", -4.45, -4.27, "success"]]),
 };
 jobs[206][2] = { ...jobs[206][2], status: "completed", conclusion: "skipped" };
 
@@ -283,6 +285,12 @@ export default {
             worker: { path: ".github/workflows/aw-worker.md", url: blob(".github/workflows/aw-worker.md"), text: WORKER_SOURCE },
         }),
         usage: { status: "ok", at: at(39), error: null, records, lineage: { 204: 203, 205: 203, 206: 203 }, attempted: {} },
+        // Project-file diffs of the stack's two parts (synthetic).
+        prFiles: {
+            24: ok([{ filename: "src/Status/Status.csproj", patch: "@@ -2,3 +2,3 @@\n-    <TargetFrameworks>net472;netstandard2.0</TargetFrameworks>\n+    <TargetFrameworks>net472;netstandard2.0;net10.0</TargetFrameworks>" }]),
+            25: ok([{ filename: "tests/Status.Tests/Status.Tests.csproj", patch: "@@ -2,3 +2,3 @@\n-    <TargetFramework>net472</TargetFramework>\n+    <TargetFrameworks>net472;net10.0</TargetFrameworks>" }]),
+        },
+        deprecations: {},
     },
     audits: {
         204: {

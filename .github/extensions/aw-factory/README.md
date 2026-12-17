@@ -65,7 +65,17 @@ Deep links: append `#run:<id>`, `#item:<n>`, `#pr:<n>`, `#station:<id>` or
 - **Plain Actions runs have no usage.** The assessment workflow publishes the
   committed GitHub Copilot modernization output without calling a model in CI,
   and the Stack CI trigger only pushes a commit, so neither shows tokens or
-  AIC. Usage is collected only for gh-aw (`.lock.yml`) workflows.
+  AIC. Usage is collected only for gh-aw (`.lock.yml`) workflows. The
+  Assessment station and run drawer say *Published upgrade-agent report
+  (analyzed &lt;time&gt;)*, using the report's `analysisStartTime`, so a
+  seconds-long publish run never reads as the analysis.
+- **Recommendation versus delivery.** Each finding row in the evidence trail
+  shows the tool's recommendation (from the report's structured properties,
+  then its *replace with new package* line). Each PR row shows what the PR's
+  project and props diff delivered. When they differ, the row says so, for
+  example *tool xunit 2.9.3 → delivered xunit.v3 3.0.1*, with the reason only
+  when nuget.org's deprecation metadata for the recommended version names the
+  delivered package as its alternate. Otherwise it says no reason is recorded.
 
 ## Data contract
 

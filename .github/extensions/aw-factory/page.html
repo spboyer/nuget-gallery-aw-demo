@@ -189,6 +189,7 @@
   .budget > span { display: block; height: 100%; background: var(--tone); }
   .checks { display: flex; flex-wrap: wrap; gap: 4px; }
   .ci-trigger { padding: 0 0 8px 128px; margin-top: -4px; }
+  .divergence { margin-top: 3px; padding: 3px 6px; border-left: 3px solid var(--amber); background: color-mix(in srgb, var(--amber) 10%, transparent); border-radius: 3px; }
 
   /* tables */
   table { width: 100%; border-collapse: collapse; }
@@ -607,7 +608,8 @@ function renderFlow() {
       <div class="station t-${tone}${s.substeps ? " wide" : ""}" role="button" tabindex="0" data-open="station:${s.id}" aria-label="${esc(`${s.name}: ${text}. ${s.statusText}`)}">
         <div class="st-head"><span class="st-name">${esc(s.name)}</span>${badge(text, tone, live)}</div>
         <div class="st-wip"><b>${s.wip}</b>${esc(wipWord)}</div>
-        <div class="st-text ellipsis" title="${esc(s.statusText)}">${esc(s.statusText)}</div>
+        <div class="st-text${s.analyzedAt ? "" : " ellipsis"}" title="${esc(s.statusText + (s.analyzedAt ? ` (analyzed ${dateTime(s.analyzedAt)})` : ""))}">${esc(s.statusText)}</div>
+        ${s.analyzedAt ? `<div class="st-text xs muted ellipsis">(analyzed ${esc(dateTime(s.analyzedAt))})</div>` : ""}
         ${subs || `<div class="st-times">${times}</div>`}
         ${subs ? `<div class="st-times">${times}</div>` : ""}
         ${andon}
@@ -792,8 +794,12 @@ function renderAssessment() {
   let runLine = "";
   if (run) {
     const step = run.current ? ` · ${esc(run.current.job)}${run.current.step ? ` › ${esc(run.current.step)}` : ""}` : "";
+    // A publish run takes seconds; the analysis it publishes ran earlier, outside CI.
+    const took = run.publishesReport && run.status === "completed"
+      ? `published the committed report in ${dur(run.durationMs)}${d?.analysisStart ? `; the analysis ran ${esc(dateTime(d.analysisStart))}` : ""}`
+      : run.status === "completed" ? `took ${dur(run.durationMs)}` : `${dur(run.durationMs)} so far`;
     runLine = `<div class="small" style="margin-bottom:8px">${runBadge(run)} ${ext(run.url, `${esc(state.config.workflows.assessment)} run ${run.id}`)}${step}${run.inCycle ? "" : ' <span class="muted">(earlier cycle)</span>'}
-      <span class="muted"> · ${run.status === "completed" ? `took ${dur(run.durationMs)}` : `${dur(run.durationMs)} so far`}</span>
+      <span class="muted"> · ${took}</span>
       <a href="#" data-open="run:${run.id}" class="small"> details</a></div>`;
   }
   if (!d) {
@@ -996,22 +1002,28 @@ function drawerRunHtml(id) {
   if (!r && !base) return `<div class="skel">Loading run ${esc(id)}…</div>`;
   if (r?.error) return `<div class="state-msg"><b>Run details unavailable.</b> ${esc(r.error)}</div>`;
   const run = r ?? base;
-  const kindName = { worker: "Worker", intake: "Intake", assessment: "Assessment" }[run.kind] ?? run.workflow;
+  const kindName = { worker: "Worker", intake: "Intake", assessment: "Assessment", "stack-ci": "Stack CI trigger", reset: "Reset" }[run.kind] ?? run.workflow;
   $("drawer-title").textContent = `${kindName} run ${run.id}`;
   const andon = run.andon ? `<div class="dsec"><div class="andon"><b>Stopped${run.andon.step ? ` at ${esc(run.andon.step)}` : ""}.</b> ${esc(run.andon.text)}<div class="xs muted" style="margin-top:4px">Source: ${esc(run.andon.source)}</div></div></div>` : "";
+  // A publish run takes seconds; say when the analysis it publishes actually ran.
+  const rep = r?.report;
+  const plain = run.kind === "stack-ci" || run.kind === "reset" || r?.publishesReport;
   const overview = sec("Run", kv([
     ["Status", runBadge(run)],
     ["Workflow", esc(run.workflow)],
     run.issue ? ["Issue", `<a href="#" data-open="item:${run.issue}">#${run.issue}</a> <span class="muted">matched by ${esc(run.issueVia)}</span>`] : null,
     run.outcome ? ["Outcome", esc(run.outcome.text)] : null,
+    rep ? ["What ran", `Published the committed ${esc(rep.tool)} (${esc(rep.plugin)}) report as the artifact. No analysis and no model ran in this run.${rep.analysisStart ? ` The analysis ran ${esc(dateTime(rep.analysisStart))}${rep.analysisEnd ? `–${esc(clock(rep.analysisEnd))}` : ""}, before this run.` : ""}`] : null,
+    run.kind === "stack-ci" ? ["What ran", "CI plumbing: after a successful worker run, pushes an empty commit to stacked parts after the first that have no CI yet. No model ran."] : null,
     run.dispatchedBy ? ["Dispatched by", `<a href="#" data-open="run:${run.dispatchedBy}">run ${run.dispatchedBy}</a> <span class="muted">(gh-aw lineage)</span>`] : null,
     ["Created", `${esc(dateTime(run.createdAt))}`],
     ["Waiting for runner", `<span class="num">${dur(run.waitMs)}</span>`],
     ["Active (jobs)", `<span class="num">${dur(run.activeMs)}</span>`],
     ["Wall clock", `<span class="num">${dur(run.durationMs)}</span>${run.status !== "completed" ? " so far" : ""}`],
-    ["Links", `${ext(run.url, "Open run on GitHub")} · <span class="mono xs">gh aw audit ${run.id}</span>`],
+    ["Links", `${ext(run.url, "Open run on GitHub")}${plain ? "" : ` · <span class="mono xs">gh aw audit ${run.id}</span>`}`],
   ]));
   if (!r) return andon + overview + `<div class="skel">Loading jobs, steps and gh-aw data…</div>`;
+  if (plain) return andon + overview + sec("Model, tokens and AI credits", `<div class="muted small">None: a plain GitHub Actions workflow with no agent, so no tokens or AI credits.</div>`) + timelineSection(run);
   return andon + overview + usageSection(run.usage, run) + detectionSection(run) + safeOutputsSection(run) + toolsSection(run) + timelineSection(run);
 }
 
@@ -1034,13 +1046,27 @@ function trailWhen(r, label) {
   const running = r.status && r.status !== "completed" && ["intake", "worker"].includes(r.hop);
   return `<span class="num">${span}</span>${r.durationMs != null ? `<div class="xs muted num">${dur(r.durationMs)}${running ? " so far" : ""}</div>` : ""}`;
 }
+// The tool's recommendation, as the assessment states it.
+function recText(rec) {
+  if (!rec) return "";
+  if (rec.kind === "framework") return `retarget ${rec.from ? `${rec.from} → ` : "to "}${rec.to}`;
+  if (!rec.toId) return "";
+  const target = `${rec.toId}${rec.toVersion ? ` ${rec.toVersion}` : ""}`;
+  return rec.toId.toLowerCase() === rec.id.toLowerCase() ? `${rec.id} ${rec.from ?? ""} → ${rec.toVersion ?? "newer"}`.replace(/\s+/g, " ") : `replace ${rec.id}${rec.from ? ` ${rec.from}` : ""} with ${target}`;
+}
+// Delivered versus recommended, from the PR diff. A divergence stays visible.
+function deliveryHtml(d) {
+  if (!d) return "";
+  if (d.matches) return `<div class="xs">Delivered as recommended: <span class="mono">${esc(d.delivered)}</span>${d.note ? ` <span class="muted">(${esc(d.note)})</span>` : ""}</div>`;
+  return `<div class="xs divergence"><b>Differs from tool:</b> tool <span class="mono">${esc(d.tool)}</span> → delivered <span class="mono">${esc(d.delivered)}</span>, ${d.reason ? esc(d.reason) : "no recorded reason (check the PR)"}</div>`;
+}
 function trailRow(r, item) {
   const [name, tone] = HOP[r.hop];
   const open = r.runId ? `run:${r.runId}` : r.hop === "pr" ? `pr:${r.number}` : r.hop === "finding" && r.key && r.inAssessment ? `finding:${r.key}` : null;
   const step = `<span class="hop t-${tone}"></span>${open ? `<a href="#" data-open="${esc(open)}">${name}</a>` : name}`;
   let record = "", spend = '<span class="muted">—</span>', when = trailWhen(r), result = "";
   if (r.hop === "finding") {
-    record = r.key ? `${ext(r.url, `<span class="mono">${esc(r.ruleId)}</span>`)} ${esc(r.rule ?? "")}<div class="xs muted mono">${esc(r.file ?? "")}</div>` : '<span class="muted">No finding key</span>';
+    record = r.key ? `${ext(r.url, `<span class="mono">${esc(r.ruleId)}</span>`)} ${esc(r.rule ?? "")}<div class="xs muted mono">${esc(r.file ?? "")}</div>${recText(r.recommendation) ? `<div class="xs">Tool recommends: ${esc(recText(r.recommendation))}</div>` : ""}` : '<span class="muted">No finding key</span>';
     when = r.at ? `<span class="num">analyzed ${esc(dateTime(r.at))}</span>` : when;
     result = !r.key ? "" : r.inAssessment ? badge(r.severity, SEV_TONE[r.severity] ?? "gray") : badge("Not in current assessment", "gray");
   } else if (r.hop === "intake") {
@@ -1061,7 +1087,7 @@ function trailRow(r, item) {
     const pr = { state: r.state, ci: r.ci, size: r.size, overBudget: r.overBudget };
     // The check badges follow, so the first badge is the PR's lifecycle, not its CI state.
     const life = pr.state === "OPEN" ? (pr.ci.state === "passed" ? ["Awaiting review", "purple"] : ["Open", "teal"]) : [prStateText(pr), prTone(pr)];
-    record = `${ext(r.url, `#${r.number}`)} ${r.of > 1 ? `part ${r.position} of ${r.of}` : "single PR"}${r.finding ? `<div class="xs muted mono">${esc(r.finding)}</div>` : ""}<div class="xs num" style="color:var(--${r.overBudget ? "red" : "muted"})">${r.changed} / ${r.budget} changed lines${r.overBudget ? " (over budget)" : ""}</div>`;
+    record = `${ext(r.url, `#${r.number}`)} ${r.of > 1 ? `part ${r.position} of ${r.of}` : "single PR"}${r.finding ? `<div class="xs muted mono">${esc(r.finding)}</div>` : ""}<div class="xs num" style="color:var(--${r.overBudget ? "red" : "muted"})">${r.changed} / ${r.budget} changed lines${r.overBudget ? " (over budget)" : ""}</div>${deliveryHtml(r.delivery)}`;
     when = trailWhen(r, "opened");
     result = `${badge(life[0], life[1])}<div style="margin-top:3px;display:flex;gap:4px;flex-wrap:wrap">${ext(r.ci.url, checkBadge(r.ci.state, "CI"))}${ext(r.size.url, checkBadge(r.size.state, "Size"))}</div>`;
   } else if (r.hop === "ci-trigger") {

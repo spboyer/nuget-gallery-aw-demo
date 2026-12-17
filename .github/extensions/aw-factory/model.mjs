@@ -719,6 +719,11 @@ function shapeRun(run, ctx) {
     shaped.usage = usageOf(shaped, record, jobsSource?.ok ? jobsSource.value : null, ctx.raw.usage?.status);
     shaped.andon = andonFor(shaped, jobs, ctx.raw.annotations);
     if (kind === "intake") shaped.outcome = intakeOutcome(shaped);
+    // The assessment workflow publishes the committed tool output; it does not rerun the analysis.
+    if (kind === "assessment" && jobs.length && !jobs.some((j) => ["activation", "agent"].includes(j.name))) {
+        shaped.publishesReport = true;
+        if (!isActive(shaped) && shaped.conclusion === "success") shaped.outcome = { state: "published", text: `Published ${ctx.config.assessment.plugin ?? ctx.config.assessment.tool} report` };
+    }
     return shaped;
 }
 
@@ -881,6 +886,16 @@ function runEvidence(hop, run) {
     };
 }
 
+// The PR's delivered change against its finding's tool recommendation.
+function deliveryForPr(pr, item, findings, ctx) {
+    const key = pr.finding ?? (item.findings.length === 1 ? item.findings[0] : null);
+    const rec = key ? findings.get(key)?.recommendation : null;
+    const files = ctx.raw.prFiles?.[pr.number];
+    if (!rec || !files?.ok) return null;
+    const dep = rec.toId && rec.toVersion ? ctx.raw.deprecations?.[`${rec.toId.toLowerCase()}@${rec.toVersion.toLowerCase()}`] : null;
+    return deliveryOf(rec, packageChanges(files.value), dep?.ok ? dep.value : null);
+}
+
 // One row per hop from finding to CI, plus the item's own totals. Worker runs are
 // the item's spend; the intake run is shared by every issue it created.
 function evidenceOf(item, intake, findings, ctx) {
@@ -890,7 +905,7 @@ function evidenceOf(item, intake, findings, ctx) {
     for (const key of item.findings.length ? item.findings : [null]) {
         const f = key ? findings.get(key) : null;
         rows.push(key
-            ? { hop: "finding", key, severity: f?.severity ?? null, rule: f?.label ?? null, ruleId: f?.ruleId ?? key.split("@")[0], file: f?.projectPath ?? key.split("@")[1] ?? null, url: report, helpUrl: f?.helpUrl ?? null, at: ctx.assessment?.analyzedAt ?? null, inAssessment: Boolean(f) }
+            ? { hop: "finding", key, severity: f?.severity ?? null, rule: f?.label ?? null, ruleId: f?.ruleId ?? key.split("@")[0], file: f?.projectPath ?? key.split("@")[1] ?? null, url: report, helpUrl: f?.helpUrl ?? null, at: ctx.assessment?.analyzedAt ?? null, inAssessment: Boolean(f), recommendation: f?.recommendation ?? null }
             : { hop: "finding", key: null });
     }
     if (intake) {
@@ -904,6 +919,7 @@ function evidenceOf(item, intake, findings, ctx) {
         hop: "pr", number: pr.number, url: pr.url, at: pr.createdAt, endAt: pr.mergedAt ?? pr.closedAt, state: pr.state, finding: pr.finding,
         position: partOf(pr) ?? i + 1, of: declared, changed: pr.changed, budget: pr.budget, overBudget: pr.overBudget,
         ci: { state: pr.ci.state, url: pr.ci.checks[0]?.url ?? null }, size: { state: pr.size.state, url: pr.size.checks[0]?.url ?? null },
+        delivery: deliveryForPr(pr, item, findings, ctx),
     }));
     // Runs after a successful worker, so it follows the PRs it starts CI for.
     for (const trigger of (ctx.ciTriggersByIssue?.get(item.number) ?? []).slice().reverse()) rows.push({ hop: "ci-trigger", ...trigger });
@@ -949,6 +965,83 @@ function provenanceOf(item) {
 
 // ---------------------------------------------------------------- assessment
 
+const TOOL_REPLACE_RE = /replace with new package\s+([A-Za-z0-9_.-]+?),?\s+(\d[^\s,]*)\s*$/im;
+
+// What the assessment tool recommends for one finding: its structured properties
+// first, then the tool's own "replace with new package <id> <version>" line.
+export function toolRecommendation(instance) {
+    const p = instance?.location?.properties ?? {};
+    if (p.RecommendedTargetFramework) return { kind: "framework", from: p.CurrentTargetFramework ?? null, to: p.RecommendedTargetFramework };
+    if (!p.PackageId) return null;
+    const line = String(instance.location?.snippet ?? "").match(TOOL_REPLACE_RE);
+    return { kind: "package", id: p.PackageId, from: p.PackageVersion ?? null, toId: line?.[1] ?? (p.PackageNewVersion ? p.PackageId : null), toVersion: p.PackageNewVersion ?? line?.[2] ?? null };
+}
+
+const PKG_LINE_RE = /<(?:PackageVersion|PackageReference)\s+(?:Include|Update)="([^"]+)"(?:[^>]*?\bVersion="([^"]+)")?/;
+const TFM_LINE_RE = /<TargetFrameworks?>([^<]+)<\/TargetFrameworks?>/;
+
+// What a PR changed in package and framework declarations, read from the diff of
+// its project and props files (not from its description).
+export function packageChanges(files) {
+    const minus = new Map(), plus = new Map();
+    const framework = { from: null, to: null };
+    for (const file of files ?? []) {
+        for (const line of String(file.patch ?? "").split("\n")) {
+            const sign = line[0];
+            if ((sign !== "+" && sign !== "-") || line.startsWith("+++") || line.startsWith("---")) continue;
+            const pkg = line.match(PKG_LINE_RE);
+            if (pkg) {
+                const side = sign === "+" ? plus : minus;
+                side.set(pkg[1], pkg[2] ?? side.get(pkg[1]) ?? null);
+                continue;
+            }
+            const tfm = line.match(TFM_LINE_RE);
+            if (tfm) framework[sign === "+" ? "to" : "from"] = tfm[1].trim();
+        }
+    }
+    const packages = [];
+    for (const id of new Set([...minus.keys(), ...plus.keys()])) {
+        const was = minus.has(id), is = plus.has(id);
+        if (was && is) {
+            const from = minus.get(id), to = plus.get(id);
+            if (from && to && from !== to) packages.push({ id, from, to, added: false, removed: false });
+            continue;
+        }
+        packages.push({ id, from: was ? minus.get(id) : null, to: is ? plus.get(id) : null, added: is, removed: was });
+    }
+    packages.sort((a, b) => a.id.localeCompare(b.id));
+    return { packages, framework: framework.to ? framework : null };
+}
+
+const pkgText = (id, version) => `${id}${version ? ` ${version}` : ""}`;
+
+// Compares the tool's recommendation with what the PR delivered. A divergence is
+// shown, never hidden; its reason comes only from nuget.org deprecation metadata.
+export function deliveryOf(rec, changes, deprecation) {
+    if (!rec || !changes) return null;
+    if (rec.kind === "framework") {
+        const to = changes.framework?.to;
+        if (!to) return null;
+        const split = (v) => String(v).split(";").map((s) => s.trim()).filter(Boolean);
+        const want = split(rec.to), list = split(to);
+        const matches = want.every((t) => list.includes(t));
+        const extra = list.filter((t) => !want.includes(t));
+        return { kind: "framework", tool: rec.to, delivered: to, matches, note: matches && extra.length ? `also keeps ${extra.join(", ")}` : null, reason: null };
+    }
+    if (!rec.toId) return null;
+    const tool = pkgText(rec.toId, rec.toVersion);
+    const same = changes.packages.find((c) => c.id.toLowerCase() === rec.toId.toLowerCase() && c.to);
+    if (same && (!rec.toVersion || same.to === rec.toVersion)) return { kind: "package", tool, delivered: pkgText(same.id, same.to), matches: true, note: null, reason: null };
+    const alternate = deprecation?.deprecated ? deprecation.alternate : null;
+    const added = changes.packages.filter((c) => c.added && !c.removed);
+    const viaAlternate = alternate ? added.find((c) => c.id.toLowerCase() === alternate.toLowerCase()) : null;
+    const delivered = same ? pkgText(same.id, same.to) : viaAlternate ? pkgText(viaAlternate.id, viaAlternate.to) : added.length ? added.map((c) => pkgText(c.id, c.to)).join(", ") : null;
+    if (!delivered) return null;
+    const reason = viaAlternate
+        ? `per nuget.org deprecation metadata: ${tool} is deprecated${deprecation.reasons?.length ? ` (${deprecation.reasons.join(", ")})` : ""}; alternate ${alternate}`
+        : null;
+    return { kind: "package", tool, delivered, matches: false, note: null, reason };
+}
 export function shapeAssessment(source) {
     if (!source?.ok || !source.value?.json) return null;
     const { json, packages } = source.value;
@@ -969,6 +1062,7 @@ export function shapeAssessment(source) {
                 detail: instance.location?.label ?? snippetFirst,
                 helpUrl: rule.links?.[0]?.url ?? null,
                 packageId: instance.location?.properties?.PackageId ?? null,
+                recommendation: toolRecommendation(instance),
             });
         }
     }
@@ -981,7 +1075,10 @@ export function shapeAssessment(source) {
         sourceLabel: source.value.sourceLabel,
         runId: source.value.runId ?? null,
         target: json.settings?.targetId ?? null,
-        analyzedAt: json.analysisEndTime ?? null,
+        // "Analyzed" is when the tool ran, not when a workflow published its output.
+        analyzedAt: json.analysisStartTime ?? json.analysisEndTime ?? null,
+        analysisStart: json.analysisStartTime ?? null,
+        analysisEnd: json.analysisEndTime ?? null,
         projects: (json.projects ?? []).map((p) => ({
             name: p.properties?.appName ?? p.path,
             frameworks: p.properties?.frameworks ?? [],
@@ -1035,6 +1132,8 @@ function buildStations(ctx, cycleRuns, items, prs) {
     const assessmentStatus = assessmentRuns.length ? runStationStatus(assessmentRuns, "assessment")
         : ctx.assessment ? { status: "done", statusText: ctx.assessment.source === "committed" ? "Committed report" : "Report available" }
             : { status: "idle", statusText: "No assessment yet" };
+    // A publish run takes seconds; the analysis itself ran earlier, outside CI.
+    const publishing = assessmentRuns[0]?.publishesReport && ctx.assessment?.analysisStart;
     stations.push(station("assessment", "Assessment", {
         wip: assessmentRuns.filter(isActive).length,
         activeMs: assessmentRuns.length ? sum(assessmentRuns.map((r) => r.activeMs)) : null,
@@ -1042,6 +1141,7 @@ function buildStations(ctx, cycleRuns, items, prs) {
         ...assessmentStatus,
         andons: andonsOf(assessmentRuns),
         detail: ctx.assessment ? `${ctx.assessment.findings.length} findings` : null,
+        analyzedAt: publishing ? ctx.assessment.analysisStart : null,
     }));
 
     stations.push(station("intake", "Intake", {
@@ -1684,9 +1784,13 @@ export function buildRunDetail(raw, runId, audit) {
     const shaped = shapeRun(run, ctx);
     if (!shaped.kind) return null;
     shaped.cap = runCapOf(policyOf(raw.policy, config, []), shaped.kind);
+    if (shaped.publishesReport) {
+        const a = shapeAssessment(raw.assessment);
+        shaped.report = { tool: config.assessment.tool, plugin: config.assessment.plugin, analysisStart: a?.analysisStart ?? null, analysisEnd: a?.analysisEnd ?? null };
+    }
     if (shaped.kind === "worker") {
         const prs = (raw.prs?.value ?? []).filter((p) => isFactoryPr(p, config)).map((p) => shapePr(p, config)).filter((p) => p.issue === shaped.issue);
         shaped.outcome = workerOutcome(shaped, prs);
     }
-    return { ...compactRun(shaped), jobs: shaped.jobs, audit };
+    return { ...compactRun(shaped), jobs: shaped.jobs, audit, publishesReport: shaped.publishesReport ?? false, report: shaped.report ?? null };
 }
