@@ -93,6 +93,7 @@ jobs:
     permissions:
       pull-requests: write
       issues: read
+      actions: write
     steps:
       - name: Stamp aw-factory marker on this issue's PRs
         env:
@@ -119,6 +120,20 @@ jobs:
             gh pr edit "$number" -R "$GITHUB_REPOSITORY" --body-file /tmp/body.md
             echo "Stamped PR #$number: $marker"
           done
+      # gh-aw's CI trigger skips stacked parts after the first, and
+      # workflow_run never fires for these GITHUB_TOKEN-dispatched runs.
+      - name: Start CI on stacked parts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue_number }}
+          CYCLE: ${{ inputs.cycle }}
+        run: |
+          stacked=$(gh pr list -R "$GITHUB_REPOSITORY" --state open -L 50 --json headRefName,baseRefName \
+            --jq "[.[] | select((.headRefName | startswith(\"modernize/${CYCLE}-i${ISSUE}-p\")) and .baseRefName != \"main\")] | length")
+          if [ "$stacked" -gt 0 ]; then
+            gh workflow run aw-stack-ci.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f issue_number="$ISSUE"
+            echo "Dispatched AW Demo: Stack CI trigger for $stacked stacked part(s) of #$ISSUE"
+          fi
 tools:
   edit:
   bash:

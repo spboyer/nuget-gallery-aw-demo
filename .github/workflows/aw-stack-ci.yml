@@ -3,15 +3,13 @@ name: "AW Demo: Stack CI trigger"
 # gh-aw starts CI for an agent-created PR by pushing one empty commit with
 # GH_AW_CI_TRIGGER_TOKEN, but only when the branch has exactly one new commit.
 # Stacked parts after the first carry earlier parts' commits, so their CI
-# never starts. After each worker run, push the same empty commit to every
-# open part of that issue's stack whose head has no running or finished
-# pull_request CI.
-run-name: "AW Stack CI trigger (${{ github.event.workflow_run.display_title || format('#{0}', inputs.issue_number) }})"
+# never starts. The worker's post-job dispatches this workflow for its issue;
+# it pushes the same empty commit to every open later part of that issue's
+# stack whose head has no running or finished pull_request CI. (workflow_run
+# never fires for worker runs, which GITHUB_TOKEN dispatches.)
+run-name: "AW Stack CI trigger (#${{ inputs.issue_number }})"
 
 on:
-  workflow_run:
-    workflows: ["AW Demo: Worker"]
-    types: [completed]
   workflow_dispatch:
     inputs:
       issue_number:
@@ -25,13 +23,12 @@ permissions:
   actions: read
 
 concurrency:
-  group: aw-stack-ci-${{ github.event.workflow_run.id || inputs.issue_number }}
+  group: aw-stack-ci-${{ inputs.issue_number }}
   cancel-in-progress: false
 
 jobs:
   trigger:
     name: Trigger CI on stacked parts
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -39,17 +36,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TRIGGER_TOKEN: ${{ secrets.GH_AW_CI_TRIGGER_TOKEN }}
-          TITLE: ${{ github.event.workflow_run.display_title }}
           INPUT_ISSUE: ${{ inputs.issue_number }}
         run: |
           set -euo pipefail
           issue="${INPUT_ISSUE:-}"
-          if [ -z "$issue" ]; then
-            issue=$(sed -nE 's/^AW Worker #([0-9]+)$/\1/p' <<<"$TITLE")
-          fi
           if ! [[ "$issue" =~ ^[0-9]+$ ]]; then
-            echo "No issue number in '$TITLE'; nothing to do."
-            exit 0
+            echo "::error::issue_number must be a plain issue number, got '$issue'."
+            exit 1
           fi
           if [ -z "$TRIGGER_TOKEN" ]; then
             echo "::warning::GH_AW_CI_TRIGGER_TOKEN is not set; stacked parts will not start CI."
