@@ -33,6 +33,9 @@ engine:
   concurrency:
     group: "gh-aw-copilot-aw-worker-${{ inputs.issue_number }}"
 timeout-minutes: 30
+# Observed 15-32 AIC per run. The daily guardrail is skipped for dispatched
+# runs, so this per-run cap is the worker's real limit.
+max-ai-credits: 60
 
 # The .NET CLI first-run NuGet migration needs a writable XDG_RUNTIME_DIR
 # inside the agent sandbox; the pre-agent step creates it.
@@ -198,8 +201,27 @@ instead of `xunit`, use a 3.x `xunit.runner.visualstudio`, set the test
 project's `OutputType` to `Exe`, and fix any test code the migration needs.
 In `Directory.Packages.props` add the new package's line and update the
 runner's line; keep the old `xunit` line if other projects still use it.
-Validate with `dotnet test` on the Status test project. Do not force a split:
-if the change exceeds `line_budget`, split it as described below.
+Validate with the Status test project as described under Validation below.
+Do not force a split: if the change exceeds `line_budget`, split it as
+described below.
+
+## Stay in your lane
+
+Other workers run in parallel on other findings, so overlapping edits
+conflict. Change only what your finding requires. Do not change
+`TargetFramework(s)` unless your finding is `Project.0002` for that project.
+Don't edit `Directory.Build.*` unless your finding requires it. If validation
+needs an out-of-scope change, stop and report the issue as blocked with the
+reason.
+
+## Validation
+
+`Status library CI` runs `dotnet test` on Windows, where net472 tests run.
+This runner is Linux without Mono, so net472 tests cannot run here. Run the
+issue's validation command when the project targets a framework that runs on
+Linux; when it targets only net472, validate with
+`dotnet build <project> -c Release` instead and say in the PR that CI runs the
+tests. Never add a target framework just to run tests here.
 
 ## Plan the parts
 

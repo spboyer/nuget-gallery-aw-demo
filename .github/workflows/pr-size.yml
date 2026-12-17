@@ -30,7 +30,7 @@ jobs:
         run: |
           budget="$DEFAULT_BUDGET"
           if [ -f .github/aw-factory.json ]; then
-            budget=$(jq -r --arg d "$DEFAULT_BUDGET" '.lineBudget // ($d | tonumber)' .github/aw-factory.json)
+            budget=$(jq -r --arg d "$DEFAULT_BUDGET" '.lineBudget // .canvas.lineBudget // ($d | tonumber)' .github/aw-factory.json)
           fi
           changed=$((ADDITIONS + DELETIONS))
           echo "### PR size: ${changed} of ${budget} changed lines (+${ADDITIONS} -${DELETIONS})" >> "$GITHUB_STEP_SUMMARY"

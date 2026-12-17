@@ -25,6 +25,9 @@ permissions:
 engine: copilot
 model: router/economy
 timeout-minutes: 15
+# Observed 1.5-3 AIC per run.
+max-ai-credits: 10
+max-daily-ai-credits: 100
 
 # Deduplication is deterministic: integrity filtering can hide bodies of
 # bot-authored issues from the agent, so read finding keys here instead.
@@ -131,7 +134,11 @@ before creating issues; never second-guess an issue after creating it.
    the next intake run.
 6. Create one issue per work item with `temporary_id` `aw_item1`, `aw_item2`,
    `aw_item3` in order, and no extra labels. Title: a short imperative
-   summary. Body, exactly:
+   summary that describes the finding. Never name a target or fix version
+   that is not in the assessment data. For a deprecated package, name the
+   current version and, if the assessment gives one, its alternate package,
+   for example `Replace deprecated xunit 2.9.0 (alternate: xunit.v3) in
+   NuGet.Services.Status.Tests`. Body, exactly:
 
    ```
    Finding: <finding key>
@@ -155,7 +162,9 @@ before creating issues; never second-guess an issue after creating it.
    <one command per part (prefix "Part k:" for grouped items) that runs on
    Linux with the .NET 10 SDK, e.g.
    `dotnet build src/NuGet.Services.Status/NuGet.Services.Status.csproj -c Release`
-   or `dotnet test tests/NuGet.Services.Status.Tests/NuGet.Services.Status.Tests.csproj -c Release -f net10.0`>
+   or, only when the project targets net10.0 after that part,
+   `dotnet test tests/NuGet.Services.Status.Tests/NuGet.Services.Status.Tests.csproj -c Release -f net10.0`.
+   net472-only projects can only be built on Linux; CI runs their tests>
    ```
 
 7. For **each** issue you created, dispatch `aw-worker` once, with
