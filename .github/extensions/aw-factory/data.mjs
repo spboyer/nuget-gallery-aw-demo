@@ -5,12 +5,18 @@ export const DEFAULT_REPO = "spboyer/nuget-gallery-aw-demo";
 const DEMO_LABEL = "aw-demo";
 const VALIDATION_CHECK = "Build and test NuGet.Services.Status";
 const AGENT_WORKFLOWS = ["AW Demo: Intake", "AW Demo: Worker"];
-const TRACKED_WORKFLOWS = [...AGENT_WORKFLOWS, "Status library CI"];
+const RESET_WORKFLOW = "AW Demo: Reset";
+export const RESET_WORKFLOW_FILE = "aw-reset.yml";
+const TRACKED_WORKFLOWS = [...AGENT_WORKFLOWS, "Status library CI", RESET_WORKFLOW];
 const GH_TIMEOUT_MS = 30_000;
 const RUN_LIMIT = 40;
 const ACTIVITY_LIMIT = 20;
 
 function gh(args) {
+    return ghText(args).then((stdout) => JSON.parse(stdout || "[]"));
+}
+
+function ghText(args) {
     return new Promise((resolve, reject) => {
         execFile("gh", args, { timeout: GH_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
             (error, stdout, stderr) => {
@@ -18,9 +24,16 @@ function gh(args) {
                     reject(new Error((stderr || error.message).trim().split("\n")[0]));
                     return;
                 }
-                resolve(JSON.parse(stdout || "[]"));
+                resolve(stdout);
             });
     });
+}
+
+// The only write the canvas performs: dispatch the reset workflow, which does
+// the actual work on GitHub and records every change in its run summary.
+export async function dispatchReset(repo, { restartIntake }) {
+    await ghText(["workflow", "run", RESET_WORKFLOW_FILE, "-R", repo, "--ref", "main",
+        "-f", "dry_run=false", "-f", `restart_intake=${restartIntake ? "true" : "false"}`]);
 }
 
 async function attempt(label, fn) {
@@ -106,7 +119,8 @@ function buildActivity(issues, prs, runs) {
     const events = [];
     for (const run of runs) {
         const verb = run.status !== "completed" ? (run.status === "queued" ? "queued" : "running") : run.conclusion;
-        events.push({ at: run.startedAt || run.createdAt, kind: "run", text: `${run.workflowName} — ${verb}`, url: run.url, state: verb });
+        const name = run.workflowName === RESET_WORKFLOW ? run.displayTitle : run.workflowName;
+        events.push({ at: run.startedAt || run.createdAt, kind: "run", text: `${name} — ${verb}`, url: run.url, state: verb });
     }
     for (const issue of issues) {
         events.push({ at: issue.createdAt, kind: "issue", text: `Issue #${issue.number} created by intake`, url: issue.url, state: "info" });
@@ -126,13 +140,18 @@ export async function loadState(repo) {
         attempt("pull requests", () => gh(["pr", "list", "-R", repo, "--label", DEMO_LABEL, "--state", "all", "-L", "50",
             "--json", "number,title,state,body,url,createdAt,updatedAt,mergedAt,statusCheckRollup"])),
         attempt("workflow runs", () => gh(["run", "list", "-R", repo, "-L", String(RUN_LIMIT),
-            "--json", "databaseId,workflowName,status,conclusion,createdAt,startedAt,updatedAt,url,event"])),
+            "--json", "databaseId,workflowName,displayTitle,status,conclusion,createdAt,startedAt,updatedAt,url,event"])),
     ]);
 
     const errors = [issues, prs, runs].filter((r) => !r.ok).map((r) => r.error);
     const issueList = issues.ok ? issues.value : [];
     const prList = prs.ok ? prs.value : [];
-    const runList = runs.ok ? runs.value.filter((r) => TRACKED_WORKFLOWS.includes(r.workflowName)) : [];
+    const trackedRuns = runs.ok ? runs.value.filter((r) => TRACKED_WORKFLOWS.includes(r.workflowName)) : [];
+    // Runs before the latest applied reset belong to a previous demo session.
+    const lastReset = trackedRuns.find((r) => r.workflowName === RESET_WORKFLOW
+        && r.conclusion === "success" && !/dry run/i.test(r.displayTitle ?? ""));
+    const runList = lastReset ? trackedRuns.filter((r) => r.createdAt >= lastReset.createdAt) : trackedRuns;
+    const resetRun = trackedRuns.find((r) => r.workflowName === RESET_WORKFLOW) ?? null;
     const items = buildItems(issueList, prList, runList);
     const activeRun = runList.find((r) => AGENT_WORKFLOWS.includes(r.workflowName) && r.status !== "completed") ?? null;
     const lastAgentRun = runList.find((r) => AGENT_WORKFLOWS.includes(r.workflowName)) ?? null;
@@ -159,6 +178,7 @@ export async function loadState(repo) {
         summary,
         activeRun,
         lastAgentRun,
+        resetRun,
         items,
         activity: buildActivity(issueList, prList, runList),
         available: { issues: issues.ok, prs: prs.ok, runs: runs.ok },
