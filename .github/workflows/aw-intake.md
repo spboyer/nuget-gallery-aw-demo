@@ -13,6 +13,20 @@ permissions:
 engine: copilot
 timeout-minutes: 15
 
+# Deduplication is deterministic: integrity filtering can hide bodies of
+# bot-authored issues from the agent, so read finding keys here instead.
+steps:
+  - name: List existing finding keys
+    env:
+      GH_TOKEN: ${{ github.token }}
+    run: |
+      mkdir -p /tmp/gh-aw
+      gh issue list -R "$GITHUB_REPOSITORY" --label aw-demo --state all -L 200 --json number,state,body \
+        | jq '[.[] | {number, state, finding: ((.body // "") | capture("(?m)^Finding:\\s*(?<k>\\S+)").k // null)}
+              | select(.finding != null)]' > /tmp/gh-aw/existing-findings.json
+      echo "Existing finding keys:"
+      jq -r '.[] | "#\(.number) \(.state) \(.finding)"' /tmp/gh-aw/existing-findings.json
+
 tools:
   github:
     toolsets: [issues]
@@ -47,14 +61,19 @@ tool-generated files to use as the source of truth. Use only those files.
    verifiable with one focused command. Prefer the smallest changes. Skip
    anything that needs changes outside the two projects above unless the
    assessment says it is required for them to build.
-3. List the repository's issues (open **and** closed) labeled `aw-demo`.
-   An issue already exists for a finding if its body contains the same
-   `Finding:` identifier. Never create a duplicate.
-4. For each remaining finding, create one issue. Title: a short imperative
+3. Give each finding a **finding key**: `<rule id>@<project directory>`, for
+   example `Project.0002@src/NuGet.Services.Status`. A rule id can appear in
+   several projects, so the project directory is required.
+4. Read `/tmp/gh-aw/existing-findings.json`. It lists the finding keys that
+   already have an issue in this demo cycle (open or closed), and it is the
+   only duplicate check: do not search or read other issues. Skip every
+   finding whose key is listed. If the file is an empty list, nothing exists
+   yet.
+5. For each remaining finding, create one issue. Title: a short imperative
    summary. Body, exactly these sections:
 
    ```
-   Finding: <identifier from the assessment>
+   Finding: <finding key>
    Source: <path to the assessment file> (GitHub Copilot modernization)
 
    ## Problem
@@ -72,7 +91,9 @@ tool-generated files to use as the source of truth. Use only those files.
    or `dotnet test tests/NuGet.Services.Status.Tests/NuGet.Services.Status.Tests.csproj -c Release -f net10.0`>
    ```
 
-5. If at least one open `aw-demo` issue labeled `aw:queued` exists after this
-   run, dispatch the `aw-worker` workflow once with no inputs.
-6. If the assessment files are missing or contain no usable finding, create
-   nothing and report the problem with `noop` explaining why.
+6. If you created at least one issue, dispatch the `aw-worker` workflow once
+   with no inputs.
+7. If every usable finding already has an issue, create nothing and call
+   `noop` with "All findings already have issues". If the assessment files are
+   missing or contain no usable finding, create nothing and explain why with
+   `noop`.
