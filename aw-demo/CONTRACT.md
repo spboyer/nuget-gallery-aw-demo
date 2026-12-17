@@ -58,7 +58,9 @@ Issue bodies also keep the `Finding: <key>` line. A **finding key** is
 |---|---|---|
 | `AW Demo: Intake` | `AW Intake (<cycle>)` | `cycle` |
 | `AW Demo: Worker` | `AW Worker #<issue>` | `issue_number`, `cycle` |
-| `AW Demo: Reset` | `AW Demo: Reset (dry run)`, `(apply)` or `(apply + restart)` | `dry_run` (default `true`), `restart_intake` (default `false`) |
+| `AW Demo: Assessment` | `AW Assessment` or `AW Assessment (<cycle>)` | `cycle` (default empty), `start_intake` (default `false`) |
+| `AW Demo: Reset` | `AW Demo: Reset (dry run)`, `(apply)` or `(apply + restart)` | `dry_run` (default `true`), `restart_intake` (default `false`; now restarts at the assessment) |
+| `AW Demo: Stack CI trigger` | `AW Stack CI trigger (AW Worker #<issue>)` | `issue_number` (manual only) |
 | `Status library CI` | default | none |
 | `PR size` (job in `pr-size.yml`) | default | none |
 
@@ -96,3 +98,11 @@ gh-aw enforces these AI Credits (AIC) guardrails from workflow frontmatter:
 The daily guardrail is skipped for dispatched runs, so the per-run cap is the
 worker's real limit. Total spend per cycle is bounded by the WIP limit (3
 workers per intake run) times the worker cap.
+
+## Artifacts
+
+| Artifact | Producer | Contents |
+|---|---|---|
+| `modernization-assessment` | `AW Demo: Assessment` | `assessment.json`, `assessment.md`, `assessment.csv`, `project-graph.md`, `pages/` |
+| `aw-cycle-summary` | `AW Demo: Reset` | `cycle-summary.json`: `cycle`, `issues`, `prs`, `blocked`, `aic`, `input_tokens`, `output_tokens`, `items[]`, `runs[]` (with per-run `aic` and `model`) |
+| `usage` | gh-aw, every agentic run | `agent_usage.json` (`ai_credits`, tokens, `primary_model`) |

@@ -1,0 +1,86 @@
+name: "AW Demo: Assessment"
+run-name: "AW Assessment${{ inputs.cycle && format(' ({0})', inputs.cycle) || '' }}"
+
+# Publishes the GitHub Copilot modernization assessment (upgrade-agent output,
+# see aw-demo/assessment/README.md) as the `modernization-assessment`
+# artifact that intake reads. Optionally starts intake for a cycle.
+
+on:
+  workflow_dispatch:
+    inputs:
+      cycle:
+        description: "Demo cycle id to start intake for, e.g. c12 (empty: publish only)"
+        required: false
+        type: string
+        default: ""
+      start_intake:
+        description: "After publishing, dispatch AW Demo: Intake for the cycle"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: aw-assessment
+  cancel-in-progress: false
+
+env:
+  SOURCE_DIR: aw-demo/assessment/copilot-modernization/net10.0
+  OUT_DIR: ${{ github.workspace }}/out/modernization-assessment
+
+jobs:
+  assess:
+    name: Publish modernization assessment
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: aw-demo/assessment
+
+      - name: Collect tool output
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT_DIR"
+          cp "$SOURCE_DIR/assessment.json" "$SOURCE_DIR/assessment.md" "$SOURCE_DIR/assessment.csv" "$OUT_DIR/"
+          cp "$SOURCE_DIR/assessment/project-graph.md" "$OUT_DIR/"
+          cp -r "$SOURCE_DIR/assessment" "$OUT_DIR/pages"
+          jq -e '.projects and .rules' "$OUT_DIR/assessment.json" > /dev/null
+
+      - name: Summarize findings
+        run: |
+          set -euo pipefail
+          {
+            echo "## Modernization assessment"
+            echo
+            echo "Source: GitHub Copilot modernization (upgrade-agent), \`$SOURCE_DIR\`."
+            echo "Analysis: $(jq -r '.analysisStartTime' "$OUT_DIR/assessment.json")."
+            echo
+            echo "| Finding | Severity | Project |"
+            echo "|---|---|---|"
+            tail -n +2 "$OUT_DIR/assessment.csv" | while IFS= read -r line; do
+              echo "| $(cut -d, -f1 <<<"$line") | $(cut -d, -f4 <<<"$line") | $(cut -d, -f6 <<<"$line") |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: modernization-assessment
+          path: ${{ env.OUT_DIR }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Start intake
+        if: inputs.start_intake && inputs.cycle != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CYCLE: ${{ inputs.cycle }}
+        run: |
+          if ! [[ "$CYCLE" =~ ^c[0-9]+$ ]]; then
+            echo "::error title=Invalid cycle::cycle must look like c12, got '$CYCLE'."
+            exit 1
+          fi
+          gh workflow run aw-intake.lock.yml -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f cycle="$CYCLE"
+          echo "Dispatched AW Demo: Intake for $CYCLE" >> "$GITHUB_STEP_SUMMARY"

@@ -3,9 +3,13 @@ run-name: "AW Demo: Reset (${{ inputs.dry_run && 'dry run' || 'apply' }}${{ !inp
 
 # Returns the demo to its starting state so the assessment and factory can be
 # rerun from scratch. Scope is strictly items labeled `aw-demo` in this
-# repository. main, the assessment files, workflows and secrets are untouched.
-# Nothing is deleted except agent PR head branches; issues and PRs are closed
-# and relabeled `aw-demo-archived` so intake and the canvas no longer see them.
+# repository. main, workflows and secrets are untouched. Order: write the
+# outgoing cycle's summary (counts, AIC, tokens, links), cancel factory runs,
+# close PRs and delete their agent branches, delete issues when
+# AW_RESET_ADMIN_TOKEN is set (otherwise close and relabel them
+# `aw-demo-archived`), then delete published `modernization-assessment`
+# artifacts. With restart, the new cycle starts at AW Demo: Assessment, which
+# then dispatches intake.
 
 on:
   workflow_dispatch:
@@ -15,7 +19,7 @@ on:
         type: boolean
         default: true
       restart_intake:
-        description: "After an applied reset, dispatch AW Demo: Intake"
+        description: "After an applied reset, rerun AW Demo: Assessment, then Intake, for the new cycle"
         type: boolean
         default: false
 
@@ -34,22 +38,82 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Summarize the outgoing cycle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p summary && cd summary
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues?labels=aw-demo&state=all&per_page=100" \
+            | jq -s 'add // [] | map({number, title, state, url: .html_url, pr: (.pull_request != null),
+                labels: [.labels[].name]})' > items.json
+          cycle=$(jq -r '[.[].labels[] | capture("^aw-cycle:c(?<n>[0-9]+)$").n | tonumber] | max // empty | "c\(.)"' items.json)
+          echo "cycle=${cycle:-none}"
+          issues=$(jq -c '[.[] | select(.pr | not) | .number]' items.json)
+          gh run list -R "$GITHUB_REPOSITORY" -L 200 \
+            --json databaseId,workflowName,displayTitle,conclusion,status,createdAt,url > all-runs.json
+          jq --arg cycle "${cycle:-none}" --argjson issues "$issues" '[.[] | select(
+              .displayTitle == "AW Intake (\($cycle))" or .displayTitle == "AW Assessment (\($cycle))"
+              or (.workflowName == "AW Demo: Worker" and ((.displayTitle | capture("#(?<n>[0-9]+)$").n // "0" | tonumber) as $n | $issues | index($n))))]' \
+            all-runs.json > runs.json
+          echo '[]' > usage.json
+          for id in $(jq -r '.[] | select(.workflowName != "AW Demo: Assessment") | .databaseId' runs.json); do
+            rm -rf u && mkdir u
+            if gh run download "$id" -R "$GITHUB_REPOSITORY" -n usage -D u >/dev/null 2>&1 && [ -f u/agent_usage.json ]; then
+              jq --argjson id "$id" '{id: $id, aic: (.ai_credits // 0), input_tokens: (.input_tokens_inclusive // 0),
+                  output_tokens: (.output_tokens // 0), model: .primary_model}' u/agent_usage.json \
+                | jq -s --slurpfile acc usage.json '$acc[0] + .' > usage.next && mv usage.next usage.json
+            fi
+          done
+          jq -n --arg cycle "${cycle:-none}" --slurpfile items items.json --slurpfile runs runs.json --slurpfile usage usage.json '
+            ($items[0] | map(select(.labels | index("aw-cycle:\($cycle)")))) as $mine
+            | {cycle: $cycle,
+               issues: ($mine | map(select(.pr | not)) | length),
+               prs: ($mine | map(select(.pr)) | length),
+               blocked: ($mine | map(select(.labels | index("aw:blocked"))) | length),
+               aic: ([$usage[0][].aic] | add // 0),
+               input_tokens: ([$usage[0][].input_tokens] | add // 0),
+               output_tokens: ([$usage[0][].output_tokens] | add // 0),
+               items: $mine,
+               runs: [$runs[0][] as $r | $r + (($usage[0] | map(select(.id == $r.databaseId)) | .[0]) // {})]}' > cycle-summary.json
+          {
+            echo "## Cycle $(jq -r .cycle cycle-summary.json) summary"
+            jq -r '"Issues: \(.issues) · PRs: \(.prs) · Blocked: \(.blocked) · AIC: \(.aic * 10 | round / 10) · Tokens in/out: \(.input_tokens)/\(.output_tokens)"' cycle-summary.json
+            echo
+            echo "| Run | Result | AIC | Model |"
+            echo "|---|---|---|---|"
+            jq -r '.runs[] | "| [\(.displayTitle)](\(.url)) | \(.conclusion // .status) | \(.aic // "" ) | \(.model // "") |"' cycle-summary.json
+            echo
+            echo "| Item | State |"
+            echo "|---|---|"
+            jq -r '.items[] | "| [\(if .pr then "PR" else "Issue" end) #\(.number)](\(.url)) \(.title | gsub("\\|"; "/")) | \(.state) |"' cycle-summary.json
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aw-cycle-summary
+          path: summary/cycle-summary.json
+          if-no-files-found: error
+
       - name: Reset demo state
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           DRY_RUN: ${{ inputs.dry_run }}
           RESTART_INTAKE: ${{ inputs.restart_intake }}
+          ADMIN_TOKEN: ${{ secrets.AW_RESET_ADMIN_TOKEN }}
         with:
           script: |
             const EXPECTED_REPO = "spboyer/nuget-gallery-aw-demo";
             const DEMO_LABEL = "aw-demo";
             const ARCHIVED_LABEL = "aw-demo-archived";
             const STATE_LABELS = [DEMO_LABEL, "aw:queued", "aw:pr-opened", "aw:blocked"];
-            const AGENT_WORKFLOWS = ["aw-intake.lock.yml", "aw-worker.lock.yml"];
-            const INTAKE_WORKFLOW = "aw-intake.lock.yml";
+            const FACTORY_WORKFLOWS = ["aw-assessment.yml", "aw-intake.lock.yml", "aw-worker.lock.yml", "aw-stack-ci.yml"];
+            const ASSESSMENT_WORKFLOW = "aw-assessment.yml";
+            const ASSESSMENT_ARTIFACT = "modernization-assessment";
 
             const dryRun = process.env.DRY_RUN !== "false";
             const restart = process.env.RESTART_INTAKE === "true";
+            const admin = process.env.ADMIN_TOKEN ? getOctokit(process.env.ADMIN_TOKEN) : null;
             const { owner, repo } = context.repo;
             if (`${owner}/${repo}`.toLowerCase() !== EXPECTED_REPO) {
               core.setFailed(`Refusing to reset ${owner}/${repo}; this workflow only resets ${EXPECTED_REPO}.`);
@@ -82,7 +146,7 @@ jobs:
               }
             }
 
-            for (const workflow_id of AGENT_WORKFLOWS) {
+            for (const workflow_id of FACTORY_WORKFLOWS) {
               for (const status of ["queued", "in_progress", "waiting"]) {
                 const runs = await github.paginate(github.rest.actions.listWorkflowRuns,
                   { owner, repo, workflow_id, status, per_page: 100 });
@@ -136,6 +200,10 @@ jobs:
                       () => github.rest.git.deleteRef({ owner, repo, ref: `heads/${branch}` }));
                   }
                 }
+              } else if (admin) {
+                await act(`Delete ${ref}`, () => admin.graphql(
+                  "mutation($id:ID!){deleteIssue(input:{issueId:$id}){clientMutationId}}", { id: item.node_id }));
+                continue;
               } else if (item.state === "open") {
                 await act(`Close ${ref}`, () => github.rest.issues.update({ owner, repo, issue_number: item.number,
                   state: "closed", state_reason: "not_planned" }));
@@ -150,13 +218,20 @@ jobs:
               });
             }
 
+            const artifacts = await github.paginate(github.rest.actions.listArtifactsForRepo,
+              { owner, repo, name: ASSESSMENT_ARTIFACT, per_page: 100 });
+            for (const artifact of artifacts) {
+              await act(`Delete assessment output: artifact ${artifact.name} ${artifact.id} (run ${artifact.workflow_run?.id})`,
+                () => github.rest.actions.deleteArtifact({ owner, repo, artifact_id: artifact.id }));
+            }
+
             if (restart) {
               if (dryRun) {
                 plan.push("Skip restart: restart_intake only applies when dry_run is false");
               } else {
-                await act(`Dispatch AW Demo: Intake for cycle ${cycle}`,
-                  () => github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id: INTAKE_WORKFLOW,
-                    ref: repoInfo.default_branch, inputs: { cycle } }));
+                await act(`Dispatch AW Demo: Assessment for cycle ${cycle}, then Intake`,
+                  () => github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id: ASSESSMENT_WORKFLOW,
+                    ref: repoInfo.default_branch, inputs: { cycle, start_intake: "true" } }));
               }
             }
 

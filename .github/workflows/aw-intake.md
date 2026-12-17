@@ -21,6 +21,7 @@ permissions:
   contents: read
   issues: read
   pull-requests: read
+  actions: read
 
 engine: copilot
 model: router/economy
@@ -32,6 +33,24 @@ max-daily-ai-credits: 100
 # Deduplication is deterministic: integrity filtering can hide bodies of
 # bot-authored issues from the agent, so read finding keys here instead.
 steps:
+  - name: Load assessment
+    env:
+      GH_TOKEN: ${{ github.token }}
+    run: |
+      # Latest successful AW Demo: Assessment artifact, else the committed copy.
+      dest=/tmp/gh-aw/assessment
+      mkdir -p "$dest"
+      run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow aw-assessment.yml --status success -L 1 \
+        --json databaseId --jq '.[0].databaseId // empty')
+      if [ -n "$run" ] && gh run download "$run" -R "$GITHUB_REPOSITORY" -n modernization-assessment -D "$dest"; then
+        echo "source=artifact run $run" | tee "$dest/SOURCE"
+      else
+        src=aw-demo/assessment/copilot-modernization/net10.0
+        cp "$src/assessment.json" "$src/assessment.md" "$src/assessment.csv" "$src/assessment/project-graph.md" "$dest/"
+        cp -r "$src/assessment" "$dest/pages"
+        echo "source=committed $src" | tee "$dest/SOURCE"
+      fi
+      ls "$dest"
   - name: List existing finding keys
     env:
       GH_TOKEN: ${{ github.token }}
@@ -96,9 +115,12 @@ yourself and you never invent findings. This demo cycle is
 
 The assessment for `src/NuGet.Services.Status` and
 `tests/NuGet.Services.Status.Tests` was produced by GitHub Copilot
-modernization (the `upgrade-agent` plugin) and committed under
-`aw-demo/assessment/`. Read `aw-demo/assessment/README.md` first: it names the
-tool-generated files to use as the source of truth. Use only those files.
+modernization (the `upgrade-agent` plugin). It is already loaded into
+`/tmp/gh-aw/assessment/`: `assessment.csv` (one row per finding),
+`assessment.md`, `project-graph.md`, and detail pages under `pages/`.
+`SOURCE` says whether it came from the latest `AW Demo: Assessment` artifact
+or the committed copy. `aw-demo/assessment/README.md` explains the files.
+Use only these files.
 
 ## Scope
 
@@ -115,7 +137,7 @@ before creating issues; never second-guess an issue after creating it.
 
 ## Steps
 
-1. Read the tool-generated assessment files named in the README.
+1. Read the assessment files in `/tmp/gh-aw/assessment/`.
 2. Give each finding a **finding key**: `<rule id>@<project directory>`, for
    example `Project.0002@src/NuGet.Services.Status`. A rule id can appear in
    several projects, so the project directory is required.
@@ -143,7 +165,7 @@ before creating issues; never second-guess an issue after creating it.
    ```
    Finding: <finding key>
    <one more "Finding: <key>" line per additional finding, in part order>
-   Source: <path to the assessment file> (GitHub Copilot modernization)
+   Source: <assessment file name, plus the SOURCE line> (GitHub Copilot modernization)
 
    ## Problem
    <what the assessment reports, quoted or closely paraphrased>

@@ -1,0 +1,45 @@
+{
+  "$comment": "Repo-specific values for the Agentic Workflow Factory. See aw-demo/ADOPT.md. lineBudget and maxParts are read at run time by the worker and the PR size check; the rest documents values that are set in the workflow sources and must be changed there too.",
+  "lineBudget": 400,
+  "maxParts": 4,
+  "wipLimit": 3,
+  "scope": {
+    "allowedFiles": [
+      "src/NuGet.Services.Status/**",
+      "tests/NuGet.Services.Status.Tests/**",
+      "Directory.Packages.props",
+      "Directory.Build.targets"
+    ],
+    "validation": "dotnet test tests/NuGet.Services.Status.Tests/NuGet.Services.Status.Tests.csproj --configuration Release",
+    "networkEcosystems": ["defaults", "dotnet"]
+  },
+  "costCaps": {
+    "intake": { "maxAiCredits": 10, "maxDailyAiCredits": 100 },
+    "worker": { "maxAiCredits": 60 }
+  },
+  "canvas": {
+    "wipLimit": 3,
+    "lineBudget": 400,
+    "workflows": {
+      "intake": "AW Demo: Intake",
+      "worker": "AW Demo: Worker",
+      "reset": "AW Demo: Reset",
+      "assessment": "AW Demo: Assessment",
+      "ci": "Status library CI",
+      "prSize": "PR size"
+    },
+    "labels": {
+      "item": "aw-demo",
+      "archived": "aw-demo-archived",
+      "queued": "aw:queued",
+      "prOpened": "aw:pr-opened",
+      "blocked": "aw:blocked",
+      "cyclePrefix": "aw-cycle:"
+    },
+    "assessment": {
+      "artifact": "modernization-assessment",
+      "fallbackDir": "aw-demo/assessment/copilot-modernization/net10.0",
+      "files": ["assessment.json", "assessment.md", "project-graph.md"]
+    }
+  }
+}
