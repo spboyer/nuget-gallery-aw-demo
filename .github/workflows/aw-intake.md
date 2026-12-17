@@ -95,9 +95,9 @@ before creating issues; never second-guess an issue after creating it.
    already have an issue (open or closed), and it is the only duplicate
    check: do not search or read other issues. Skip every finding whose key is
    listed. If the file is an empty list, nothing exists yet.
-5. For each remaining finding, create one issue with `temporary_id` `aw_f1`,
-   `aw_f2`, `aw_f3` in order, and no extra labels. Title: a short imperative
-   summary. Body, exactly:
+5. For each remaining finding, create one issue with `temporary_id`
+   `aw_item1`, `aw_item2`, `aw_item3` in order, and no extra labels. Title: a
+   short imperative summary. Body, exactly:
 
    ```
    Finding: <finding key>
@@ -122,8 +122,8 @@ before creating issues; never second-guess an issue after creating it.
 
 6. For **each** issue you created, dispatch `aw-worker` once, with
    `depends-on` set to that issue's `create_issue` output id and inputs
-   `{"issue_number": "#aw_fN", "cycle": "${{ inputs.cycle }}"}`, where
-   `aw_fN` is that issue's temporary id. The workers run in parallel.
+   `{"issue_number": "#aw_itemN", "cycle": "${{ inputs.cycle }}"}`, where
+   `aw_itemN` is that issue's temporary id. The workers run in parallel.
 7. If every in-scope finding already has an issue, create nothing and call
    `noop` with "All findings already have issues". If the assessment files are
    missing or contain no usable finding, create nothing and explain why with
