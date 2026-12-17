@@ -40,21 +40,30 @@ network:
     - dotnet
 
 steps:
-  - uses: actions/setup-dotnet@v6
-    with:
-      global-json-file: global.json
   - name: Load work item
     env:
       GH_TOKEN: ${{ github.token }}
       ISSUE: ${{ inputs.issue_number }}
       CYCLE: ${{ inputs.cycle }}
     run: |
+      # Fail before the agent starts (no tokens spent) on malformed inputs.
+      if ! [[ "$ISSUE" =~ ^[0-9]+$ ]]; then
+        echo "::error title=Invalid issue_number::issue_number must be a plain issue number, got '$ISSUE'. An unresolved intake temporary id is the usual cause."
+        exit 1
+      fi
+      if ! [[ "$CYCLE" =~ ^c[0-9]+$ ]]; then
+        echo "::error title=Invalid cycle::cycle must look like c12, got '$CYCLE'."
+        exit 1
+      fi
       mkdir -p /tmp/gh-aw
       gh issue view "$ISSUE" -R "$GITHUB_REPOSITORY" --json number,title,state,body,labels \
         | jq --arg cycle "$CYCLE" '{number, title, state, body, labels: [.labels[].name], cycle: $cycle,
             finding: ((.body // "") | capture("(?m)^Finding:\\s*(?<k>\\S+)").k // null),
             branch: "modernize/\($cycle)-i\(.number)-p1"}' > /tmp/gh-aw/work-item.json
       jq '{number, title, state, labels, cycle, finding, branch}' /tmp/gh-aw/work-item.json
+  - uses: actions/setup-dotnet@v6
+    with:
+      global-json-file: global.json
 
 tools:
   edit:
