@@ -83,3 +83,16 @@ parts; more blocks the issue. Only the last part's body says
 The `PR size` check fails any PR over the line budget (additions plus
 deletions, default 400, or `lineBudget` in `.github/aw-factory.json`) and
 tells the author to split it into a stack.
+
+## Cost caps
+
+gh-aw enforces these AI Credits (AIC) guardrails from workflow frontmatter:
+
+| Workflow | Per-run cap (`max-ai-credits`) | Daily cap (`max-daily-ai-credits`) | Observed per run |
+|---|---|---|---|
+| `AW Demo: Intake` | 10 | 100 | 1.5-3 AIC |
+| `AW Demo: Worker` | 60 | none | 15-32 AIC |
+
+The daily guardrail is skipped for dispatched runs, so the per-run cap is the
+worker's real limit. Total spend per cycle is bounded by the WIP limit (3
+workers per intake run) times the worker cap.
