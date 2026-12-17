@@ -64,6 +64,18 @@ steps:
   - uses: actions/setup-dotnet@v6
     with:
       global-json-file: global.json
+  - name: Load work item
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE: ${{ inputs.issue_number }}
+      CYCLE: ${{ inputs.cycle }}
+    run: |
+      mkdir -p /tmp/gh-aw
+      gh issue view "$ISSUE" -R "$GITHUB_REPOSITORY" --json number,title,state,body,labels \
+        | jq --arg cycle "$CYCLE" '{number, title, state, body, labels: [.labels[].name], cycle: $cycle,
+            finding: ((.body // "") | capture("(?m)^Finding:\\s*(?<k>\\S+)").k // null),
+            branch: "modernize/\($cycle)-i\(.number)-p1"}' > /tmp/gh-aw/work-item.json
+      jq '{number, title, state, labels, cycle, finding, branch}' /tmp/gh-aw/work-item.json
 
 tools:
   edit:
