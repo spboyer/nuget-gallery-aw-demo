@@ -18,6 +18,7 @@ flowchart LR
 | Intake workflow | `.github/workflows/aw-intake.md` |
 | Worker workflow | `.github/workflows/aw-worker.md` |
 | Validation | `.github/workflows/status-lib-ci.yml` |
+| Reset | `.github/workflows/aw-reset.yml` and `aw-demo/scripts/restart-demo.ps1` |
 | Canvas | `.github/extensions/aw-factory/` (Copilot app, canvas id `aw-factory`) |
 
 ## One-time setup
@@ -53,3 +54,36 @@ flowchart LR
 The demo stops there. Nothing auto-merges or deploys, and nothing is retried
 automatically. A failed validation labels the issue `aw:blocked` and adds a
 comment explaining why.
+
+## Reset and restart
+
+Reset returns the demo to its starting state so you can run it again from
+the assessment. It only touches items labeled `aw-demo` in this repository:
+
+- cancels queued or running Intake and Worker runs
+- closes demo issues and agent PRs, then swaps their `aw-demo`/`aw:*` labels
+  for `aw-demo-archived`, so intake no longer sees them as duplicates and the
+  canvas starts empty
+- deletes the agent PRs' head branches
+
+It doesn't change `main`, the assessment files, workflows, secrets, or
+repository settings, and it deletes nothing else. Running it twice is safe.
+Each run lists every change in its run summary.
+
+| Goal | Command |
+|---|---|
+| Preview the reset (default) | `gh workflow run aw-reset.yml -f dry_run=true` |
+| Reset | `gh workflow run aw-reset.yml -f dry_run=false` |
+| Reset, then rerun intake | `gh workflow run aw-reset.yml -f dry_run=false -f restart_intake=true` |
+| Reset, regenerate the assessment, then rerun intake | `./aw-demo/scripts/restart-demo.ps1 -Assess` |
+
+`restart-demo.ps1` waits for the reset to finish before going on. With
+`-Assess`, it regenerates the assessment locally with GitHub Copilot
+modernization. Intake reads the assessment from `main`, so if the result
+differs from the committed copy, the script stops and asks you to commit it
+first. Add `-DryRun` to preview only.
+
+In the canvas, **Reset demo…** opens a confirmation dialog and then dispatches
+the same workflow; you can also choose to restart intake there. It's the
+canvas's only write action. Runs from before the latest applied reset are
+hidden, so the board shows a clean empty state.

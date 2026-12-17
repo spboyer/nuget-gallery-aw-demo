@@ -5,7 +5,7 @@
     {
       "id": "aw-factory",
       "displayName": "Agentic Workflow Factory",
-      "description": "Read-only operations view of the modernization demo: issues, worker runs, validation and delivered PRs, read live from GitHub.",
+      "description": "Operations view of the modernization demo: issues, worker runs, validation and delivered PRs, read live from GitHub. Read-only except a confirmed Reset demo button that dispatches the AW Demo: Reset workflow.",
       "inputSchema": {
         "type": "object",
         "properties": {

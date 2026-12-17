@@ -1,0 +1,144 @@
+name: "AW Demo: Reset"
+run-name: "AW Demo: Reset (${{ inputs.dry_run && 'dry run' || 'apply' }}${{ !inputs.dry_run && inputs.restart_intake && ' + restart' || '' }})"
+
+# Returns the demo to its starting state so the assessment and factory can be
+# rerun from scratch. Scope is strictly items labeled `aw-demo` in this
+# repository. main, the assessment files, workflows and secrets are untouched.
+# Nothing is deleted except agent PR head branches; issues and PRs are closed
+# and relabeled `aw-demo-archived` so intake and the canvas no longer see them.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "List what would change without changing anything"
+        type: boolean
+        default: true
+      restart_intake:
+        description: "After an applied reset, dispatch AW Demo: Intake"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: aw-demo-reset
+  cancel-in-progress: false
+
+jobs:
+  reset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Reset demo state
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+          RESTART_INTAKE: ${{ inputs.restart_intake }}
+        with:
+          script: |
+            const EXPECTED_REPO = "spboyer/nuget-gallery-aw-demo";
+            const DEMO_LABEL = "aw-demo";
+            const ARCHIVED_LABEL = "aw-demo-archived";
+            const STATE_LABELS = [DEMO_LABEL, "aw:queued", "aw:pr-opened", "aw:blocked"];
+            const AGENT_WORKFLOWS = ["aw-intake.lock.yml", "aw-worker.lock.yml"];
+            const INTAKE_WORKFLOW = "aw-intake.lock.yml";
+
+            const dryRun = process.env.DRY_RUN !== "false";
+            const restart = process.env.RESTART_INTAKE === "true";
+            const { owner, repo } = context.repo;
+            if (`${owner}/${repo}`.toLowerCase() !== EXPECTED_REPO) {
+              core.setFailed(`Refusing to reset ${owner}/${repo}; this workflow only resets ${EXPECTED_REPO}.`);
+              return;
+            }
+
+            const { data: repoInfo } = await github.rest.repos.get({ owner, repo });
+            const protectedRefs = new Set([repoInfo.default_branch, "main"]);
+            const plan = [];
+            const act = async (description, fn) => {
+              plan.push(description);
+              core.info(`${dryRun ? "[dry run] " : ""}${description}`);
+              if (!dryRun) await fn();
+            };
+
+            if (!dryRun) {
+              try {
+                await github.rest.issues.getLabel({ owner, repo, name: ARCHIVED_LABEL });
+              } catch (error) {
+                if (error.status !== 404) throw error;
+                await github.rest.issues.createLabel({ owner, repo, name: ARCHIVED_LABEL, color: "d1d9e0",
+                  description: "Archived by AW Demo: Reset; ignored by intake and the factory canvas" });
+              }
+            }
+
+            for (const workflow_id of AGENT_WORKFLOWS) {
+              for (const status of ["queued", "in_progress", "waiting"]) {
+                const runs = await github.paginate(github.rest.actions.listWorkflowRuns,
+                  { owner, repo, workflow_id, status, per_page: 100 });
+                for (const run of runs) {
+                  await act(`Cancel ${run.name} run ${run.id} (${status})`,
+                    () => github.rest.actions.cancelWorkflowRun({ owner, repo, run_id: run.id }));
+                }
+              }
+            }
+
+            const items = await github.paginate(github.rest.issues.listForRepo,
+              { owner, repo, labels: DEMO_LABEL, state: "all", per_page: 100 });
+
+            for (const item of items) {
+              const kind = item.pull_request ? "PR" : "issue";
+              const ref = `${kind} #${item.number}`;
+
+              if (item.pull_request) {
+                const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: item.number });
+                if (pr.state === "open") {
+                  await act(`Close ${ref}`, () => github.rest.pulls.update({ owner, repo, pull_number: pr.number, state: "closed" }));
+                }
+                const branch = pr.head.ref;
+                const sameRepo = pr.head.repo?.full_name?.toLowerCase() === EXPECTED_REPO;
+                if (sameRepo && !protectedRefs.has(branch)) {
+                  let exists = true;
+                  try {
+                    await github.rest.git.getRef({ owner, repo, ref: `heads/${branch}` });
+                  } catch (error) {
+                    if (error.status !== 404) throw error;
+                    exists = false;
+                  }
+                  if (exists) {
+                    await act(`Delete branch ${branch} (head of ${ref})`,
+                      () => github.rest.git.deleteRef({ owner, repo, ref: `heads/${branch}` }));
+                  }
+                }
+              } else if (item.state === "open") {
+                await act(`Close ${ref}`, () => github.rest.issues.update({ owner, repo, issue_number: item.number,
+                  state: "closed", state_reason: "not_planned" }));
+              }
+
+              const present = item.labels.map((l) => (typeof l === "string" ? l : l.name)).filter((n) => STATE_LABELS.includes(n));
+              await act(`Relabel ${ref}: remove ${present.join(", ")}; add ${ARCHIVED_LABEL}`, async () => {
+                await github.rest.issues.addLabels({ owner, repo, issue_number: item.number, labels: [ARCHIVED_LABEL] });
+                for (const name of present) {
+                  await github.rest.issues.removeLabel({ owner, repo, issue_number: item.number, name });
+                }
+              });
+            }
+
+            if (restart) {
+              if (dryRun) {
+                plan.push("Skip restart: restart_intake only applies when dry_run is false");
+              } else {
+                await act("Dispatch AW Demo: Intake",
+                  () => github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id: INTAKE_WORKFLOW, ref: repoInfo.default_branch }));
+              }
+            }
+
+            const heading = dryRun ? "AW Demo reset: dry run (nothing changed)" : "AW Demo reset: applied";
+            await core.summary
+              .addHeading(heading, 2)
+              .addRaw(plan.length ? "" : "Nothing to reset; the demo is already in its starting state.\n")
+              .addList(plan)
+              .write();

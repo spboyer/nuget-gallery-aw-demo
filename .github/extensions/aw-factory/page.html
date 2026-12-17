@@ -36,6 +36,12 @@
   .spacer { flex: 1; }
   button { font: inherit; font-size: 12px; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--fg); cursor: pointer; }
   button:disabled { opacity: .6; cursor: progress; }
+  button.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 50%, var(--border)); }
+  dialog { max-width: 460px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--fg); padding: 16px 20px; }
+  dialog::backdrop { background: rgb(0 0 0 / 35%); }
+  dialog h2 { margin: 0 0 8px; font-size: 16px; }
+  dialog ul { padding-left: 20px; margin: 8px 0; }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
   main { padding: 16px 20px 24px; display: grid; gap: 16px; }
   .banner { padding: 8px 12px; border-radius: 6px; border: 1px solid; font-size: 13px; }
   .banner.error { border-color: var(--red); color: var(--red); background: color-mix(in srgb, var(--red) 8%, var(--bg)); }
@@ -84,12 +90,31 @@
       <span>Repository <b id="repo">—</b></span>
       <span>Current run <b id="run">—</b></span>
       <span>Last refresh <b id="refreshed">never</b></span>
+      <span>Last reset <b id="last-reset">—</b></span>
     </div>
   </div>
   <div class="spacer"></div>
   <span id="overall" class="badge t-gray">Loading</span>
   <button id="refresh" type="button">Refresh</button>
+  <button id="reset" type="button" class="danger">Reset demo…</button>
 </header>
+<dialog id="reset-dialog" aria-labelledby="reset-title">
+  <form method="dialog">
+    <h2 id="reset-title">Reset the demo?</h2>
+    <p>This dispatches the <b>AW Demo: Reset</b> workflow on <b id="reset-repo"></b>. Only items labeled <code>aw-demo</code> are affected:</p>
+    <ul>
+      <li>Cancel running intake and worker runs</li>
+      <li>Close <b id="reset-count">0</b> demo issues and agent PRs, and relabel them <code>aw-demo-archived</code></li>
+      <li>Delete the agent PR branches</li>
+    </ul>
+    <p class="muted small">main, the assessment, workflows and secrets are not changed. For a preview, run the workflow with <code>dry_run</code> left on.</p>
+    <label class="small"><input type="checkbox" id="reset-restart"> Restart intake from the assessment afterwards</label>
+    <div class="dialog-actions">
+      <button value="cancel" type="submit" autofocus>Cancel</button>
+      <button value="confirm" type="submit" class="danger" id="reset-confirm">Reset demo</button>
+    </div>
+  </form>
+</dialog>
 <main>
   <div id="banners"></div>
   <section class="cards" aria-label="Summary">
@@ -117,6 +142,7 @@
 </main>
 <script>
 const REFRESH_MS = 30000;
+const RESET_TOKEN = "__RESET_TOKEN__";
 const STALE_MS = 2 * REFRESH_MS + 5000;
 const STAGES = {
   queued: ["Queued", "t-gray"], working: ["Working", "t-blue", true], "pr-opened": ["PR opened", "t-green"],
@@ -129,7 +155,7 @@ const OVERALL = {
 const VALIDATION = { passed: "t-green", failed: "t-red", running: "t-blue", none: "t-gray" };
 const RUN_STATE = { success: "t-green", failure: "t-red", running: "t-blue", queued: "t-gray", cancelled: "t-gray", skipped: "t-gray", info: "t-gray" };
 
-let state = null, selected = null, lastOk = 0, lastError = null;
+let state = null, selected = null, lastOk = 0, lastError = null, resetMessage = null;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const badge = ([text, tone, live]) => `<span class="badge ${tone}${live ? " live" : ""}">${esc(text)}</span>`;
@@ -162,11 +188,17 @@ function render() {
     : "none yet";
   const stale = Date.now() - lastOk > STALE_MS;
   $("refreshed").textContent = `${time(state.fetchedAt)}${stale ? " (stale)" : ""}`;
+  const reset = state.resetRun;
+  $("last-reset").innerHTML = reset
+    ? `<a href="${esc(reset.url)}" target="_blank" rel="noopener">${esc(reset.displayTitle.replace(/^AW Demo: Reset\s*/, "") || "run")}</a> · ${esc(reset.status === "completed" ? reset.conclusion : reset.status)} · ${dateTime(reset.createdAt)}`
+    : "never";
   $("overall").outerHTML = badge(OVERALL[state.overall]).replace("<span ", '<span id="overall" ');
   for (const k of ["queued", "working", "delivered", "blocked"]) $(`c-${k}`).textContent = state.summary[k];
 
   const banners = [];
   if (lastError) banners.push(`<div class="banner error" role="alert">Refresh failed: ${esc(lastError)}. Showing data from ${dateTime(state.fetchedAt)}.</div>`);
+  if (resetMessage) banners.push(`<div class="banner ${resetMessage.error ? "error" : "warn"}" role="status">${esc(resetMessage.text)}</div>`);
+  if (reset && reset.status !== "completed") banners.push(`<div class="banner warn" role="status">Demo reset in progress. <a href="${esc(reset.url)}" target="_blank" rel="noopener">View the reset run</a>.</div>`);
   for (const e of state.errors) banners.push(`<div class="banner warn" role="status">GitHub data unavailable — ${esc(e)}</div>`);
   if (stale && !lastError) banners.push(`<div class="banner warn" role="status">Data is stale; last successful refresh ${dateTime(state.fetchedAt)}.</div>`);
   $("banners").innerHTML = banners.join("");
@@ -174,7 +206,7 @@ function render() {
   if (!state.available.issues) {
     $("table").innerHTML = `<div class="empty">Issues could not be loaded from GitHub.</div>`;
   } else if (!state.items.length) {
-    $("table").innerHTML = `<div class="empty">No work items yet. Run the <b>AW Demo: Intake</b> workflow to create issues from the assessment.</div>`;
+    $("table").innerHTML = `<div class="empty">No work items. The demo is at its starting state; run the <b>AW Demo: Intake</b> workflow to create issues from the assessment.</div>`;
   } else {
     $("table").innerHTML = `<table><thead><tr>
       <th>Issue</th><th>Stage</th><th>Current activity</th><th>Started</th><th>Elapsed</th><th>Updated</th><th>Validation</th><th>PR</th>
@@ -235,6 +267,32 @@ $("table").addEventListener("keydown", (e) => {
   if (row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); selected = Number(row.dataset.n); render(); }
 });
 $("refresh").addEventListener("click", () => refresh(true));
+$("reset").addEventListener("click", () => {
+  $("reset-repo").textContent = state?.repo ?? "the demo repository";
+  $("reset-count").textContent = state ? state.items.length + state.items.filter((i) => i.pr).length : "all";
+  $("reset-restart").checked = false;
+  $("reset-dialog").showModal();
+});
+$("reset-dialog").addEventListener("close", async () => {
+  if ($("reset-dialog").returnValue !== "confirm") return;
+  const btn = $("reset");
+  btn.disabled = true; btn.textContent = "Resetting…";
+  try {
+    const res = await fetch("api/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-AW-Reset-Token": RESET_TOKEN },
+      body: JSON.stringify({ confirm: "reset", restartIntake: $("reset-restart").checked }),
+    });
+    if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+    resetMessage = { text: "Reset dispatched. The board clears once the reset run finishes." };
+  } catch (err) {
+    resetMessage = { error: true, text: `Reset could not be started: ${err.message}` };
+  } finally {
+    btn.disabled = false; btn.textContent = "Reset demo…";
+    setTimeout(() => refresh(true), 5000);
+    render();
+  }
+});
 refresh(false);
 setInterval(() => refresh(false), REFRESH_MS);
 setInterval(render, 5000);

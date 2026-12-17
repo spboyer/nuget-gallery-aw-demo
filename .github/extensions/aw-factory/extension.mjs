@@ -1,12 +1,16 @@
 // Agentic Workflow Factory canvas: a read-only view over GitHub issues, PRs and
-// Actions runs for the modernization demo. No database, no writes to GitHub.
+// Actions runs for the modernization demo. No database. The one exception is
+// the confirmed "Reset demo" button, which only dispatches the reset workflow.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { joinSession, createCanvas } from "@microsoft/copilot-sdk/extension";
 import manifest from "./extension.json" with { type: "json" };
-import { DEFAULT_REPO, loadState } from "./data.mjs";
+import { DEFAULT_REPO, dispatchReset, loadState } from "./data.mjs";
 
 const CACHE_MS = 15_000;
+const MAX_BODY_BYTES = 1024;
+const RESET_CONFIRMATION = "reset";
 const pageUrl = new URL("./page.html", import.meta.url);
 const servers = new Map(); // instanceId -> { server, url, repo }
 const cache = new Map();   // repo -> { at, promise }
@@ -20,10 +24,37 @@ function getState(repo, force) {
     return promise;
 }
 
+async function readJson(req) {
+    let body = "";
+    for await (const chunk of req) {
+        body += chunk;
+        if (body.length > MAX_BODY_BYTES) throw new Error("Request body too large");
+    }
+    return JSON.parse(body || "{}");
+}
+
 async function startServer(repo) {
+    // Per-server token embedded in the page; with the custom header it keeps
+    // other local pages from triggering a reset.
+    const token = randomUUID();
     const server = createServer(async (req, res) => {
         try {
             const url = new URL(req.url, "http://127.0.0.1");
+            if (url.pathname === "/api/reset") {
+                if (req.method !== "POST" || req.headers["x-aw-reset-token"] !== token) {
+                    res.writeHead(403, { "Content-Type": "text/plain" }).end("Forbidden");
+                    return;
+                }
+                const body = await readJson(req);
+                if (body.confirm !== RESET_CONFIRMATION) {
+                    res.writeHead(400, { "Content-Type": "text/plain" }).end("Confirmation required");
+                    return;
+                }
+                await dispatchReset(repo, { restartIntake: body.restartIntake === true });
+                cache.delete(repo);
+                res.writeHead(202, { "Content-Type": "application/json" }).end(JSON.stringify({ dispatched: true }));
+                return;
+            }
             if (url.pathname === "/api/state") {
                 const state = await getState(repo, url.searchParams.has("force"));
                 res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -32,7 +63,7 @@ async function startServer(repo) {
             }
             if (url.pathname === "/") {
                 res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-                res.end(await readFile(pageUrl, "utf8"));
+                res.end((await readFile(pageUrl, "utf8")).replace("__RESET_TOKEN__", token));
                 return;
             }
             res.writeHead(404).end();
