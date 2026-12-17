@@ -77,6 +77,40 @@ steps:
             branch: "modernize/\($cycle)-i\(.number)-p1"}' > /tmp/gh-aw/work-item.json
       jq '{number, title, state, labels, cycle, finding, branch}' /tmp/gh-aw/work-item.json
 
+# The sanitizer strips HTML comments written by the agent, so the canvas
+# marker is stamped here from deterministic data (inputs and branch names).
+jobs:
+  stamp_marker:
+    needs: [safe_outputs]
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+      issues: read
+    steps:
+      - name: Stamp aw-factory marker on this issue's PRs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue_number }}
+          CYCLE: ${{ inputs.cycle }}
+        run: |
+          prefix="modernize/${CYCLE}-i${ISSUE}-p"
+          finding=$(gh issue view "$ISSUE" -R "$GITHUB_REPOSITORY" --json body \
+            --jq '(.body // "") | capture("(?m)^Finding:\\s*(?<k>\\S+)").k // ""')
+          gh pr list -R "$GITHUB_REPOSITORY" --state open -L 50 --json number,headRefName,baseRefName \
+            --jq "[.[] | select(.headRefName | startswith(\"$prefix\"))]" > /tmp/prs.json
+          of=$(jq length /tmp/prs.json)
+          echo "Found $of PR(s) for #$ISSUE in $CYCLE"
+          jq -c '.[]' /tmp/prs.json | while read -r pr; do
+            number=$(jq -r .number <<<"$pr")
+            gh pr view "$number" -R "$GITHUB_REPOSITORY" --json body --jq '.body // ""' > /tmp/body.md
+            if grep -q '<!-- aw-factory ' /tmp/body.md; then echo "PR #$number already stamped"; continue; fi
+            marker=$(jq -cn --arg cycle "$CYCLE" --arg finding "$finding" --argjson issue "$ISSUE" --argjson of "$of" \
+              --argjson pr "$pr" '{v:1, cycle:$cycle, finding:$finding, issue:$issue,
+                stack:{root:"main", position:($pr.headRefName | capture("-p(?<p>[0-9]+)$").p | tonumber), of:$of, base:$pr.baseRefName}}')
+            printf '\n\n<!-- aw-factory %s -->\n' "$marker" >> /tmp/body.md
+            gh pr edit "$number" -R "$GITHUB_REPOSITORY" --body-file /tmp/body.md
+            echo "Stamped PR #$number: $marker"
+          done
 tools:
   edit:
   bash:
@@ -168,8 +202,6 @@ flagged for human review because the file is protected, which is correct.
 
   ## Validation
   `<exact command>`: passed (<short result line, e.g. "Passed: 248, Failed: 0">)
-
-  <!-- aw-factory {"v":1,"cycle":"<cycle>","finding":"<finding>","issue":<issue>,"stack":{"root":"main","position":1,"of":1,"base":"main"}} -->
   ```
 
   Then add label `aw:pr-opened` to the issue and remove `aw:queued`.

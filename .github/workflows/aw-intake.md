@@ -44,6 +44,33 @@ tools:
   github:
     toolsets: [issues]
 
+# The sanitizer strips HTML comments written by the agent, so the canvas
+# marker is stamped here from the issue's Finding line and number.
+jobs:
+  stamp_markers:
+    needs: [safe_outputs]
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Stamp aw-factory marker on this cycle's issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CYCLE: ${{ inputs.cycle }}
+        run: |
+          gh issue list -R "$GITHUB_REPOSITORY" --label "aw-cycle:$CYCLE" --label aw-demo --state open -L 50 \
+            --json number --jq '.[].number' | while read -r number; do
+            gh issue view "$number" -R "$GITHUB_REPOSITORY" --json body --jq '.body // ""' > /tmp/body.md
+            if grep -q '<!-- aw-factory ' /tmp/body.md; then echo "#$number already stamped"; continue; fi
+            finding=$(grep -oP '^Finding:\s*\K\S+' /tmp/body.md | head -n1)
+            if [ -z "$finding" ]; then echo "::warning::#$number has no Finding line; not stamped"; continue; fi
+            marker=$(jq -cn --arg cycle "$CYCLE" --arg finding "$finding" --argjson issue "$number" \
+              '{v:1, cycle:$cycle, finding:$finding, issue:$issue, stack:null}')
+            printf '\n\n<!-- aw-factory %s -->\n' "$marker" >> /tmp/body.md
+            gh issue edit "$number" -R "$GITHUB_REPOSITORY" --body-file /tmp/body.md
+            echo "Stamped #$number: $marker"
+          done
+
 safe-outputs:
   create-issue:
     max: 3
@@ -116,8 +143,6 @@ before creating issues; never second-guess an issue after creating it.
    <one command that runs on Linux with the .NET 10 SDK, e.g.
    `dotnet build src/NuGet.Services.Status/NuGet.Services.Status.csproj -c Release`
    or `dotnet test tests/NuGet.Services.Status.Tests/NuGet.Services.Status.Tests.csproj -c Release -f net10.0`>
-
-   <!-- aw-factory {"v":1,"cycle":"${{ inputs.cycle }}","finding":"<finding key>","issue":null,"stack":null} -->
    ```
 
 6. For **each** issue you created, dispatch `aw-worker` once, with

@@ -38,8 +38,14 @@ Every factory-created issue and PR body ends with one hidden marker:
 | `v` | `1` | `1` |
 | `cycle` | Cycle id | Cycle id |
 | `finding` | Finding key | Finding key of the issue it implements |
-| `issue` | `null` (the issue's own number applies) | Issue number the PR implements |
-| `stack` | `null` | `root`, `position` (1-based), `of` (total parts), `base` branch |
+| `issue` | The issue's own number | Issue number the PR implements |
+| `stack` | `null` | `root`, `position` (1-based, from the branch's `-p<k>`), `of` (open parts for the issue), `base` branch |
+
+Markers are stamped by deterministic post-jobs (`stamp_markers` in intake,
+`stamp_marker` in the worker) after threat detection passes, not by the
+agent: gh-aw strips HTML comments that agents write. An item can briefly
+exist without its marker, between creation and the end of its run. A reader
+should fall back to labels and the `Finding:` line during that gap.
 
 Issue bodies also keep the `Finding: <key>` line. A **finding key** is
 `<rule id>@<project directory>`, for example
