@@ -1,0 +1,64 @@
+# Factory data contract
+
+The Agentic Workflow Factory canvas, and any other reader, reads demo state
+only from the fields below. It never parses prose. Version 1. Later layers
+extend it; every change is listed here.
+
+## Cycle
+
+- An applied (non-dry-run) **AW Demo: Reset** run starts a cycle named
+  `c<run number>` and creates the label `aw-cycle:<cycle>`. Dry runs keep
+  "dry run" in their run name and start nothing.
+- Every factory issue and PR carries `aw-cycle:<cycle>`. The marker's `cycle`
+  field is authoritative when the two disagree.
+- Reset archives the previous cycle's items: closes them, removes `aw-demo`
+  and `aw:*`, and adds `aw-demo-archived`. The `aw-cycle:*` label stays.
+
+## Labels
+
+| Label | Meaning |
+|---|---|
+| `aw-demo` | Factory item in the current cycle |
+| `aw-cycle:<cycle>` | Cycle the item belongs to |
+| `aw:queued` | Issue waiting for, or being worked by, its worker |
+| `aw:pr-opened` | Worker opened a PR for the issue |
+| `aw:blocked` | Worker stopped; an issue comment says why |
+| `aw-demo-archived` | Item from a previous cycle; ignored |
+
+## Marker
+
+Every factory-created issue and PR body ends with one hidden marker:
+
+```
+<!-- aw-factory {"v":1,"cycle":"c12","finding":"Project.0002@src/NuGet.Services.Status","issue":42,"stack":{"root":"main","position":1,"of":1,"base":"main"}} -->
+```
+
+| Field | Issue body | PR body |
+|---|---|---|
+| `v` | `1` | `1` |
+| `cycle` | Cycle id | Cycle id |
+| `finding` | Finding key | Finding key of the issue it implements |
+| `issue` | `null` (the issue's own number applies) | Issue number the PR implements |
+| `stack` | `null` | `root`, `position` (1-based), `of` (total parts), `base` branch |
+
+Issue bodies also keep the `Finding: <key>` line. A **finding key** is
+`<rule id>@<project directory>`, for example
+`Project.0002@tests/NuGet.Services.Status.Tests`.
+
+## Workflows and runs
+
+| Workflow name | Run name | Inputs |
+|---|---|---|
+| `AW Demo: Intake` | `AW Intake (<cycle>)` | `cycle` |
+| `AW Demo: Worker` | `AW Worker #<issue>` | `issue_number`, `cycle` |
+| `AW Demo: Reset` | `AW Demo: Reset (dry run)`, `(apply)` or `(apply + restart)` | `dry_run` (default `true`), `restart_intake` (default `false`) |
+| `Status library CI` | default | none |
+
+Intake dispatches one worker per new issue, at most 3 per run (the WIP
+limit). Runs of `AW Worker #<n>` for different issues overlap; runs for the
+same issue queue.
+
+## Branches
+
+Worker PR branches are `modernize/<cycle>-i<issue>-p<part>`, with part `1`
+when there is no stack.

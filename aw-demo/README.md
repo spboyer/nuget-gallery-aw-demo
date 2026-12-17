@@ -1,13 +1,16 @@
 # Agentic Workflow Factory: hello-world demo
 
-The story: a modernization assessment becomes at most three issues. A single
-worker then takes them one at a time and opens one tested pull request each.
+The story: a modernization assessment becomes at most three issues. Intake
+then starts one worker per issue, and the workers run in parallel, each
+opening one tested pull request.
 
 ```mermaid
 flowchart LR
   A[Copilot modernization<br/>assessment] --> B[AW Demo: Intake]
-  B -->|up to 3 issues<br/>aw:queued| C[AW Demo: Worker]
-  C -->|1 PR per run| D[Status library CI]
+  B -->|issue 1| C1[AW Worker #1]
+  B -->|issue 2| C2[AW Worker #2]
+  B -->|issue 3| C3[AW Worker #3]
+  C1 & C2 & C3 -->|1 PR each| D[Status library CI]
   D --> E[Human review]
 ```
 
@@ -19,6 +22,7 @@ flowchart LR
 | Worker workflow | `.github/workflows/aw-worker.md` |
 | Validation | `.github/workflows/status-lib-ci.yml` |
 | Reset | `.github/workflows/aw-reset.yml` and `aw-demo/scripts/restart-demo.ps1` |
+| Data contract | `aw-demo/CONTRACT.md` (labels, marker, run names, branches) |
 | Canvas | `.github/extensions/aw-factory/` (Copilot app, canvas id `aw-factory`) |
 
 ## One-time setup
@@ -39,17 +43,29 @@ flowchart LR
    `.github/upgrades/assessments/net10.0/` into
    `aw-demo/assessment/copilot-modernization/`:
    `copilot --agent=upgrade-agent:upgrade --allow-all-tools --no-ask-user -p "Assess only <projects> for .NET 10"`
-2. **Intake.** Run `gh aw run aw-intake`. It creates up to three
-   `[modernize]` issues labeled `aw:queued`, skipping any that already exist,
-   and dispatches the worker once.
-3. **Observe.** Open the *Agentic Workflow Factory* canvas. Each issue moves
+2. **Start a cycle.** Run
+   `gh workflow run aw-reset.yml -f dry_run=false -f restart_intake=true`.
+   The reset starts a new demo cycle `c<run number>` and dispatches intake
+   for it. To run intake on its own for an existing cycle:
+   `gh workflow run aw-intake.lock.yml -f cycle=<cycle>`.
+3. **Intake.** It creates up to three `[modernize]` issues labeled
+   `aw:queued` and `aw-cycle:<cycle>`, skipping findings that already have an
+   issue. It then dispatches one `AW Worker #<issue>` run per new issue. Three
+   is the WIP limit: findings beyond it wait for the next intake run.
+4. **Workers, in parallel.** Each worker runs only its own issue. Runs for
+   different issues overlap; two runs for the same issue queue instead. To
+   rerun one issue, run
+   `gh workflow run aw-worker.lock.yml -f issue_number=<n> -f cycle=<cycle>`.
+5. **Observe.** Open the *Agentic Workflow Factory* canvas. Each issue moves
    from Queued to Working to PR opened, with timing, validation, and links to
    the issue, run, and PR.
-4. **Next issue.** Each worker run handles one issue. gh-aw blocks a workflow
-   from dispatching itself, so start each later issue by running
-   `gh aw run aw-worker`.
-5. **Inspect.** Open a PR and confirm the *Build and test NuGet.Services.Status*
-   check passed.
+6. **Inspect.** Open a PR and confirm the *Build and test NuGet.Services.Status*
+   check passed. Package-version PRs change `Directory.Packages.props`, which
+   gh-aw protects, so they are flagged for human review.
+
+Workers may only change the files in scope: `src/NuGet.Services.Status/**`,
+`tests/NuGet.Services.Status.Tests/**`, `Directory.Packages.props`, and
+`Directory.Build.targets`. gh-aw's `allowed-files` refuses any other file.
 
 The demo stops there. Nothing auto-merges or deploys, and nothing is retried
 automatically. A failed validation labels the issue `aw:blocked` and adds a

@@ -58,6 +58,9 @@ jobs:
 
             const { data: repoInfo } = await github.rest.repos.get({ owner, repo });
             const protectedRefs = new Set([repoInfo.default_branch, "main"]);
+            // An applied reset starts a new demo cycle named after this run.
+            const cycle = `c${context.runNumber}`;
+            const CYCLE_LABEL = `aw-cycle:${cycle}`;
             const plan = [];
             const act = async (description, fn) => {
               plan.push(description);
@@ -66,12 +69,16 @@ jobs:
             };
 
             if (!dryRun) {
-              try {
-                await github.rest.issues.getLabel({ owner, repo, name: ARCHIVED_LABEL });
-              } catch (error) {
-                if (error.status !== 404) throw error;
-                await github.rest.issues.createLabel({ owner, repo, name: ARCHIVED_LABEL, color: "d1d9e0",
-                  description: "Archived by AW Demo: Reset; ignored by intake and the factory canvas" });
+              for (const [name, color, description] of [
+                [ARCHIVED_LABEL, "d1d9e0", "Archived by AW Demo: Reset; ignored by intake and the factory canvas"],
+                [CYCLE_LABEL, "c5def5", `Demo cycle ${cycle}, started by AW Demo: Reset run ${context.runId}`],
+              ]) {
+                try {
+                  await github.rest.issues.getLabel({ owner, repo, name });
+                } catch (error) {
+                  if (error.status !== 404) throw error;
+                  await github.rest.issues.createLabel({ owner, repo, name, color, description });
+                }
               }
             }
 
@@ -147,12 +154,13 @@ jobs:
               if (dryRun) {
                 plan.push("Skip restart: restart_intake only applies when dry_run is false");
               } else {
-                await act("Dispatch AW Demo: Intake",
-                  () => github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id: INTAKE_WORKFLOW, ref: repoInfo.default_branch }));
+                await act(`Dispatch AW Demo: Intake for cycle ${cycle}`,
+                  () => github.rest.actions.createWorkflowDispatch({ owner, repo, workflow_id: INTAKE_WORKFLOW,
+                    ref: repoInfo.default_branch, inputs: { cycle } }));
               }
             }
 
-            const heading = dryRun ? "AW Demo reset: dry run (nothing changed)" : "AW Demo reset: applied";
+            const heading = dryRun ? "AW Demo reset: dry run (nothing changed)" : `AW Demo reset: applied; new cycle ${cycle}`;
             await core.summary
               .addHeading(heading, 2)
               .addRaw(plan.length ? "" : "Nothing to reset; the demo is already in its starting state.\n")
