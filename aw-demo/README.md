@@ -10,7 +10,7 @@ flowchart LR
   B -->|issue 1| C1[AW Worker #1]
   B -->|issue 2| C2[AW Worker #2]
   B -->|issue 3| C3[AW Worker #3]
-  C1 & C2 & C3 -->|1 PR each| D[Status library CI]
+  C1 & C2 & C3 -->|1 PR or a stack| D[Status library CI + PR size]
   D --> E[Human review]
 ```
 
@@ -20,7 +20,7 @@ flowchart LR
 | Assessment | `aw-demo/assessment/` (see its README) |
 | Intake workflow | `.github/workflows/aw-intake.md` |
 | Worker workflow | `.github/workflows/aw-worker.md` |
-| Validation | `.github/workflows/status-lib-ci.yml` |
+| Validation | `.github/workflows/status-lib-ci.yml` and `.github/workflows/pr-size.yml` |
 | Reset | `.github/workflows/aw-reset.yml` and `aw-demo/scripts/restart-demo.ps1` |
 | Data contract | `aw-demo/CONTRACT.md` (labels, marker, run names, branches) |
 | Canvas | `.github/extensions/aw-factory/` (Copilot app, canvas id `aw-factory`) |
@@ -60,7 +60,8 @@ flowchart LR
    from Queued to Working to PR opened, with timing, validation, and links to
    the issue, run, and PR.
 6. **Inspect.** Open a PR and confirm the *Build and test NuGet.Services.Status*
-   check passed. Package-version PRs change `Directory.Packages.props`, which
+   and *PR size* checks passed. A stacked issue has one PR per part, each
+   based on the previous part. Package-version PRs change `Directory.Packages.props`, which
    gh-aw protects, so they are flagged for human review.
 
 Workers may only change the files in scope: `src/NuGet.Services.Status/**`,

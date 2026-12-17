@@ -37,7 +37,8 @@ Every factory-created issue and PR body ends with one hidden marker:
 |---|---|---|
 | `v` | `1` | `1` |
 | `cycle` | Cycle id | Cycle id |
-| `finding` | Finding key | Finding key of the issue it implements |
+| `finding` | First finding key | Finding key of the part the PR implements |
+| `findings` | All finding keys, in part order (additive, may be absent on older items) | absent |
 | `issue` | The issue's own number | Issue number the PR implements |
 | `stack` | `null` | `root`, `position` (1-based, from the branch's `-p<k>`), `of` (open parts for the issue), `base` branch |
 
@@ -59,6 +60,7 @@ Issue bodies also keep the `Finding: <key>` line. A **finding key** is
 | `AW Demo: Worker` | `AW Worker #<issue>` | `issue_number`, `cycle` |
 | `AW Demo: Reset` | `AW Demo: Reset (dry run)`, `(apply)` or `(apply + restart)` | `dry_run` (default `true`), `restart_intake` (default `false`) |
 | `Status library CI` | default | none |
+| `PR size` (job in `pr-size.yml`) | default | none |
 
 Intake dispatches one worker per new issue, at most 3 per run (the WIP
 limit). Runs of `AW Worker #<n>` for different issues overlap; runs for the
@@ -68,3 +70,16 @@ same issue queue.
 
 Worker PR branches are `modernize/<cycle>-i<issue>-p<part>`, with part `1`
 when there is no stack.
+
+## Stacks and PR size
+
+An issue whose findings are ordered by the assessment's project graph (for
+example the library, then its tests) lists them under a `## Parts` section,
+one `Finding:` line per part. The worker opens one PR per part, in order:
+part 1 targets `main`, part `k` targets part `k-1`'s branch. At most 4
+parts; more blocks the issue. Only the last part's body says
+`Fixes #<issue>`; earlier parts say `Part <k> of <n> for #<issue>`.
+
+The `PR size` check fails any PR over the line budget (additions plus
+deletions, default 400, or `lineBudget` in `.github/aw-factory.json`) and
+tells the author to split it into a stack.

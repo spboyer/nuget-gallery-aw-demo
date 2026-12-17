@@ -1,0 +1,41 @@
+name: PR size
+
+# Fails any pull request over the factory's changed-line budget
+# (additions + deletions). Over-budget work must become a stacked PR chain,
+# with each part under the budget. The budget comes from
+# .github/aw-factory.json (lineBudget) when that file exists.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  size:
+    name: PR size
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/aw-factory.json
+          sparse-checkout-cone-mode: false
+      - name: Check changed lines against the budget
+        env:
+          ADDITIONS: ${{ github.event.pull_request.additions }}
+          DELETIONS: ${{ github.event.pull_request.deletions }}
+          DEFAULT_BUDGET: "400"
+        run: |
+          budget="$DEFAULT_BUDGET"
+          if [ -f .github/aw-factory.json ]; then
+            budget=$(jq -r --arg d "$DEFAULT_BUDGET" '.lineBudget // ($d | tonumber)' .github/aw-factory.json)
+          fi
+          changed=$((ADDITIONS + DELETIONS))
+          echo "### PR size: ${changed} of ${budget} changed lines (+${ADDITIONS} -${DELETIONS})" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$changed" -gt "$budget" ]; then
+            echo "::error title=PR over size budget::${changed} changed lines (+${ADDITIONS} -${DELETIONS}) exceeds the ${budget}-line budget. Split the work into a stacked PR chain with each part under ${budget} lines."
+            exit 1
+          fi
+          echo "PR size OK: ${changed} of ${budget} changed lines."
