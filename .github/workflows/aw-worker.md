@@ -51,12 +51,15 @@ safe-outputs:
     fallback-as-issue: false
   add-comment:
     max: 1
+    target: "*"
   add-labels:
     allowed: ["aw:pr-opened", "aw:blocked"]
     max: 1
+    target: "*"
   remove-labels:
     allowed: ["aw:queued"]
     max: 1
+    target: "*"
 ---
 
 # Modernization worker
@@ -103,6 +106,10 @@ and stop.
   open a pull request. Add label `aw:blocked` to the issue, remove
   `aw:queued`, and add one comment that states the command you ran and the
   last relevant error lines.
+
+This run is started by `workflow_dispatch`, so every label and comment
+output must name the issue number explicitly (`item_number`). Marking an
+issue blocked with an explanation is a completed run, not an incomplete one.
 
 Never include tokens, secrets, environment dumps, or local machine paths in
 pull requests or comments.

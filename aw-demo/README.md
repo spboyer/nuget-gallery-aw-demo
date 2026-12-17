@@ -65,6 +65,8 @@ the assessment. It only touches items labeled `aw-demo` in this repository:
   for `aw-demo-archived`, so intake no longer sees them as duplicates and the
   canvas starts empty
 - deletes the agent PRs' head branches
+- closes the failure-report issues gh-aw files for Intake and Worker runs and
+  labels them `aw-demo-archived`
 
 It doesn't change `main`, the assessment files, workflows, secrets, or
 repository settings, and it deletes nothing else. Running it twice is safe.
