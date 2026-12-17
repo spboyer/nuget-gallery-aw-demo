@@ -89,6 +89,22 @@ jobs:
             const items = await github.paginate(github.rest.issues.listForRepo,
               { owner, repo, labels: DEMO_LABEL, state: "all", per_page: 100 });
 
+            // gh-aw files failure-report issues for our workflows without the demo
+            // label; they carry a hidden failure-issue marker in the body.
+            const FAILURE_MARKER = /gh-aw-failure-issue:\s*true,\s*workflow_id:\s*(aw-intake|aw-worker)\b/;
+            const reports = (await github.paginate(github.rest.issues.listForRepo,
+              { owner, repo, state: "all", per_page: 100 }))
+              .filter((i) => !i.pull_request && FAILURE_MARKER.test(i.body ?? "")
+                && !i.labels.some((l) => [DEMO_LABEL, ARCHIVED_LABEL].includes(typeof l === "string" ? l : l.name)));
+            for (const report of reports) {
+              if (report.state === "open") {
+                await act(`Close workflow failure report #${report.number}`, () => github.rest.issues.update({ owner, repo,
+                  issue_number: report.number, state: "closed", state_reason: "not_planned" }));
+              }
+              await act(`Label workflow failure report #${report.number} ${ARCHIVED_LABEL}`,
+                () => github.rest.issues.addLabels({ owner, repo, issue_number: report.number, labels: [ARCHIVED_LABEL] }));
+            }
+
             for (const item of items) {
               const kind = item.pull_request ? "PR" : "issue";
               const ref = `${kind} #${item.number}`;
