@@ -82,9 +82,11 @@ part 1 targets `main`, part `k` targets part `k-1`'s branch. At most 4
 parts; more blocks the issue. Only the last part's body says
 `Fixes #<issue>`; earlier parts say `Part <k> of <n> for #<issue>`.
 
-The `PR size` check fails any PR over the line budget (additions plus
+The `PR size` check fails any agent PR over the line budget (additions plus
 deletions, default 400, or `lineBudget` in `.github/aw-factory.json`) and
-tells the author to split it into a stack.
+tells the author to split it into a stack. It applies only to agent PRs
+(head branch `modernize/*` or author `github-actions[bot]`); on other PRs the
+job is skipped, which GitHub shows as a neutral check, not a failure.
 
 ## Cost caps
 

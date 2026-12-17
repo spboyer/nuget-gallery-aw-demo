@@ -4,6 +4,9 @@ name: PR size
 # (additions + deletions). Over-budget work must become a stacked PR chain,
 # with each part under the budget. The budget comes from
 # .github/aw-factory.json (lineBudget) when that file exists.
+# Applies only to agent PRs (head branch modernize/* or authored by
+# github-actions[bot]); for other PRs the job is skipped, which GitHub
+# reports as a neutral, non-failing check.
 
 on:
   pull_request:
@@ -15,6 +18,7 @@ permissions:
 jobs:
   size:
     name: PR size
+    if: startsWith(github.head_ref, 'modernize/') || github.event.pull_request.user.login == 'github-actions[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

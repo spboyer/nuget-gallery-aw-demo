@@ -83,8 +83,10 @@ can replace either PAT; prefer it for organizations.
   Actions to create and approve pull requests**. Without it, workers can't
   open PRs.
 - Branch protection on `main`: require your build-and-test check and
-  **`PR size`** (exact name). The demo doesn't require them because its own
-  workflow PRs are larger than 400 lines; customer repositories should.
+  **`PR size`** (exact name). `PR size` only checks agent PRs (head branch
+  `modernize/*` or author `github-actions[bot]`); on maintainer PRs it is
+  skipped, and a skipped required check counts as passing. The demo doesn't
+  make either check required; customer repositories should.
 - Do not enable auto-merge for agent PRs; a person reviews every PR. PRs that
   touch protected files such as `Directory.Packages.props` are flagged for
   review by gh-aw.
