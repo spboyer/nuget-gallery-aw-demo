@@ -225,7 +225,10 @@ if the change exceeds `line_budget`, split it as described below.
 3. Run that part's validation command. If it fails, fix the part and run it
    again, at most three attempts per part.
 4. Check `git diff --shortstat` against the part's base is within
-   `line_budget`, then commit.
+   `line_budget`, then commit. Run `git add <files>` and `git commit -m "<one line>"`
+   as two separate commands, not chained with `&&`. Use a single plain
+   message with no `<`, `>`, `$`, backticks or trailers such as
+   `Co-authored-by`; the shell policy denies redirection-like characters.
 
 ## Deliver
 
