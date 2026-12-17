@@ -158,8 +158,10 @@ before creating issues; never second-guess an issue after creating it.
    `aw_item3` in order, and no extra labels. Title: a short imperative
    summary that describes the finding. Never name a target or fix version
    that is not in the assessment data. For a deprecated package, name the
-   current version and, if the assessment gives one, its alternate package,
-   for example `Replace deprecated xunit 2.9.0 (alternate: xunit.v3) in
+   current version and the alternate package from the deprecation message
+   (for example "All future feature work has moved onto v3" means
+   `xunit.v3`), never a newer version of the same deprecated package, for
+   example `Replace deprecated xunit 2.9.0 (alternate: xunit.v3) in
    NuGet.Services.Status.Tests`. Body, exactly:
 
    ```

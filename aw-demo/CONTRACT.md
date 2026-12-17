@@ -60,7 +60,7 @@ Issue bodies also keep the `Finding: <key>` line. A **finding key** is
 | `AW Demo: Worker` | `AW Worker #<issue>` | `issue_number`, `cycle` |
 | `AW Demo: Assessment` | `AW Assessment` or `AW Assessment (<cycle>)` | `cycle` (default empty), `start_intake` (default `false`) |
 | `AW Demo: Reset` | `AW Demo: Reset (dry run)`, `(apply)` or `(apply + restart)` | `dry_run` (default `true`), `restart_intake` (default `false`; now restarts at the assessment) |
-| `AW Demo: Stack CI trigger` | `AW Stack CI trigger (AW Worker #<issue>)` | `issue_number` (manual only) |
+| `AW Demo: Stack CI trigger` | `AW Stack CI trigger (#<issue>)` | `issue_number` (dispatched by the worker's post-job when its issue has stacked parts) |
 | `Status library CI` | default | none |
 | `PR size` (job in `pr-size.yml`) | default | none |
 
