@@ -90,6 +90,13 @@ The canvas parses machine-readable fields, never prose. See
 - Worker runs are named `AW Worker #<issue>`; PR branches are
   `modernize/<cycle>-i<issue>-p<part>`. A PR's part number comes from the
   branch's `-p<part>` suffix, then the marker, then its base branch.
+- A PR is factory work only when it was opened by the workflow token
+  (`github-actions`) or carries the `aw-demo` label, and its branch is under
+  the configured prefix (`modernize/`). A branch name or marker alone is not
+  enough, so a maintainer PR that documents the marker never gets a card or
+  counts in a KPI. Factory PRs from before the contract, on other branches under
+  the prefix, render as *Legacy, no marker* and join their issue by closing
+  reference.
 - `AW Demo: Stack CI trigger` runs are named
   `AW Stack CI trigger (AW Worker #<issue>)`, or `(#<issue>)` when dispatched
   by hand; the canvas ties them to the issue's stack.
