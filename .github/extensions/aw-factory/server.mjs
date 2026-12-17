@@ -3,7 +3,8 @@
 // /api/state, /api/run/<id>, and the two-step reset: /api/reset dispatches a
 // dry run (action "preview") or, given a recent successful dry run and an
 // explicit confirmation, the real reset (action "apply");
-// /api/reset/preview/<id> returns the dry run's plan.
+// /api/reset/preview/<id> returns the dry run's plan, and
+// /api/reset/status/<id> the applied reset's status for the dialog's handoff.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -34,6 +35,7 @@ function fixtureSource(fixture) {
         runDetail: async (id) => buildRunDetail(raw, id, fixture.audits?.[id] ?? { status: "unavailable", error: "No audit in this fixture" }),
         dispatchReset: async () => { throw new Error("Reset is disabled for fixture data"); },
         resetPreview: async () => { throw new Error("Reset is disabled for fixture data"); },
+        resetStatus: async () => { throw new Error("Reset is disabled for fixture data"); },
     };
 }
 
@@ -68,13 +70,18 @@ export async function startServer({ repo, port = 0, fixture = null }) {
                 return;
             }
             const previewMatch = url.pathname.match(/^\/api\/reset\/preview\/(\d+)$/);
-            if (url.pathname === "/api/reset" || previewMatch) {
-                if (!resetEnabled || req.headers["x-aw-reset-token"] !== token || (previewMatch ? req.method !== "GET" : req.method !== "POST")) {
+            const statusMatch = url.pathname.match(/^\/api\/reset\/status\/(\d+)$/);
+            if (url.pathname === "/api/reset" || previewMatch || statusMatch) {
+                if (!resetEnabled || req.headers["x-aw-reset-token"] !== token || (previewMatch || statusMatch ? req.method !== "GET" : req.method !== "POST")) {
                     res.writeHead(403, { "Content-Type": "text/plain" }).end("Forbidden");
                     return;
                 }
                 if (previewMatch) {
                     json(res, 200, await source.resetPreview(Number(previewMatch[1])));
+                    return;
+                }
+                if (statusMatch) {
+                    json(res, 200, await source.resetStatus(Number(statusMatch[1])));
                     return;
                 }
                 const body = await readJson(req);

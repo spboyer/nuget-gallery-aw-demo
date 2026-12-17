@@ -11,12 +11,17 @@ export const DEFAULT_CONFIG = Object.freeze({
         reset: "AW Demo: Reset",
         ci: ["Status library CI"],
         sizeCheck: "PR size",
+        // CI plumbing: pushes an empty commit so stacked parts after the first get CI.
+        stackCi: "AW Demo: Stack CI trigger",
     },
     resetWorkflowFile: "aw-reset.yml",
     // Where the header's config indicator points: how to adopt the factory on a repository.
-    adoptionUrl: "https://github.com/spboyer/nuget-gallery-aw-demo/blob/main/.github/extensions/aw-factory/README.md#use-it-on-another-repository",
+    adoptionUrl: "https://github.com/spboyer/nuget-gallery-aw-demo/blob/main/aw-demo/ADOPT.md",
     wipLimit: 3,
     lineBudget: 400,
+    maxParts: 4,
+    // Paths workers may change (aw-factory.json scope.allowedFiles); null when not declared.
+    allowedFiles: null,
     branchPrefix: "modernize/",
     assessment: {
         artifact: "modernization-assessment",
@@ -45,7 +50,7 @@ const DRY_RUN_RE = /dry.?run/i;
 export function mergeConfig(override) {
     const base = structuredClone(DEFAULT_CONFIG);
     if (!override || typeof override !== "object") return base;
-    for (const key of ["wipLimit", "lineBudget"]) {
+    for (const key of ["wipLimit", "lineBudget", "maxParts"]) {
         if (Number.isInteger(override[key]) && override[key] > 0) base[key] = override[key];
     }
     for (const key of ["branchPrefix", "resetWorkflowFile", "adoptionUrl"]) {
@@ -54,6 +59,14 @@ export function mergeConfig(override) {
     for (const section of ["labels", "workflows", "assessment"]) {
         if (override[section] && typeof override[section] === "object") Object.assign(base[section], override[section]);
     }
+    // Names used by the shared .github/aw-factory.json (see aw-demo/ADOPT.md).
+    const { labels, workflows, assessment } = base;
+    if (typeof labels.item === "string") labels.demo = labels.item;
+    if (typeof labels.cyclePrefix === "string") labels.cyclePrefixes = [labels.cyclePrefix, ...labels.cyclePrefixes.filter((p) => p !== labels.cyclePrefix)];
+    if (typeof workflows.prSize === "string") workflows.sizeCheck = workflows.prSize;
+    if (typeof assessment.fallbackDir === "string") assessment.committedPath = assessment.fallbackDir;
+    const allowed = override.scope?.allowedFiles ?? override.allowedFiles;
+    if (Array.isArray(allowed) && allowed.every((p) => typeof p === "string")) base.allowedFiles = allowed;
     if (!Array.isArray(base.workflows.ci)) base.workflows.ci = [String(base.workflows.ci)];
     return base;
 }
@@ -165,7 +178,14 @@ export function kindOf(run, config = DEFAULT_CONFIG) {
     if (name === w.reset) return "reset";
     if (w.ci.includes(name)) return "ci";
     if (name === w.sizeCheck) return "size";
+    if (name === w.stackCi) return "stack-ci";
     return null;
+}
+
+// "AW Stack CI trigger (AW Worker #41)" after a worker, "(#41)" when run by hand.
+export function stackCiIssueFromTitle(title) {
+    const m = /#(\d+)\)\s*$/.exec(title ?? "");
+    return m ? Number(m[1]) : null;
 }
 
 // ---------------------------------------------------------------- gh-aw records
@@ -348,6 +368,9 @@ function cycleIdFor(items) {
 // Token, model and AIC numbers come only from gh-aw records; nothing is estimated.
 export function usageOf(run, record, jobs, usageStatus) {
     if (!AGENTIC_KINDS.includes(run.kind)) return null;
+    // A plain Actions assessment (it publishes the committed Copilot modernization
+    // output) calls no model in CI: no usage, rather than "no tokens".
+    if (run.kind === "assessment" && !record && jobs?.length && !jobs.some((j) => ["activation", "agent", "pre_activation"].includes(j.name))) return null;
     if (isActive(run)) return { state: "running", note: "Reported by gh aw logs after the run completes" };
     const agentJob = jobs?.find((j) => j.name === "agent");
     if (jobs && (!agentJob || agentJob.conclusion === "skipped" || !agentJob.startedAt)) {
@@ -665,6 +688,10 @@ function shapeRun(run, ctx) {
             if (target) { issue = target.number; issueVia = "gh-aw safe outputs"; }
         }
     }
+    if (kind === "stack-ci") {
+        issue = stackCiIssueFromTitle(run.displayTitle);
+        if (issue) issueVia = "run title";
+    }
     const shaped = {
         id: run.databaseId,
         kind,
@@ -825,12 +852,32 @@ function shapeItem(issue, ctx, runsByIssue, prsByIssue, intakeRuns, findings) {
 const measuredUsage = (u) => u && (u.state === "measured" || u.state === "partial");
 const usageTokens = (u) => measuredUsage(u) ? (u.tokens?.input ?? 0) + (u.tokens?.output ?? 0) + (u.tokens?.cacheRead ?? 0) + (u.tokens?.cacheWrite ?? 0) : null;
 
+// Share of the run's per-run AIC cap it used; null without a cap or a measurement.
+const capPctOf = (run) => (run.cap && measuredUsage(run.usage) && run.usage.aic != null ? (run.usage.aic / run.cap) * 100 : null);
+
+// Stack CI trigger: plumbing that starts CI on stacked parts after the first. It is
+// shown on the stack and in the evidence trail, never as a worker lane. Its log
+// says whether a part needed a commit; the canvas reports only what the run shows.
+export function ciTriggerOf(run) {
+    const done = !isActive(run);
+    const text = !done ? "Running: checking stacked parts for missing CI"
+        : run.conclusion === "success" ? "Succeeded: any later part without CI got a trigger commit"
+            : run.conclusion === "skipped" ? "Skipped: the worker run did not succeed"
+                : `Failed (${conclusionText(run.conclusion)}): later parts may have no CI`;
+    return {
+        runId: run.id, url: run.url, title: run.title, status: run.status, conclusion: run.conclusion,
+        at: run.createdAt, endAt: run.endedAt, durationMs: run.durationMs, text,
+        failed: done && !["success", "skipped"].includes(run.conclusion),
+    };
+}
+
 function runEvidence(hop, run) {
     return {
         hop, runId: run.id, url: run.url, at: run.createdAt, endAt: run.endedAt, durationMs: run.durationMs, outcome: run.outcome?.text ?? null,
         status: run.status, conclusion: run.conclusion, usageState: run.usage?.state ?? null,
         model: measuredUsage(run.usage) ? run.usage.model : null, effort: measuredUsage(run.usage) ? run.usage.effort : null,
         tokens: usageTokens(run.usage), aic: measuredUsage(run.usage) ? run.usage.aic : null,
+        cap: run.cap ?? null, capPct: capPctOf(run),
     };
 }
 
@@ -858,6 +905,8 @@ function evidenceOf(item, intake, findings, ctx) {
         position: partOf(pr) ?? i + 1, of: declared, changed: pr.changed, budget: pr.budget, overBudget: pr.overBudget,
         ci: { state: pr.ci.state, url: pr.ci.checks[0]?.url ?? null }, size: { state: pr.size.state, url: pr.size.checks[0]?.url ?? null },
     }));
+    // Runs after a successful worker, so it follows the PRs it starts CI for.
+    for (const trigger of (ctx.ciTriggersByIssue?.get(item.number) ?? []).slice().reverse()) rows.push({ hop: "ci-trigger", ...trigger });
     const spend = item.workerRuns.filter((r) => measuredUsage(r.usage));
     const done = item.prs.length && item.prs.every((pr) => pr.state === "MERGED");
     const end = done ? item.prs.map((pr) => pr.mergedAt).sort().at(-1) : item.state === "CLOSED" ? item.closedAt : ctx.nowIso;
@@ -1089,7 +1138,7 @@ const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
 // One-line "now / next / needs attention" story for the header, built only from
 // the shaped state so every phrase links to something the drawer can open.
-export function narrativeOf({ cycleRuns, items, prs, config }) {
+export function narrativeOf({ cycleRuns, items, prs, config, ledger = failureLedger(cycleRuns, items, prs) }) {
     const now = [];
     const attention = [];
     const active = (kind) => cycleRuns.filter((r) => r.kind === kind && isActive(r));
@@ -1114,6 +1163,7 @@ export function narrativeOf({ cycleRuns, items, prs, config }) {
     const review = open.filter((p) => p.ci.state === "passed" && p.size.state !== "running");
     const reset = cycleRuns.find((r) => r.kind === "reset");
     if (reset && isActive(reset)) now.push({ text: `Reset${DRY_RUN_RE.test(reset.title ?? "") ? " dry run" : ""} running`, open: `run:${reset.id}` });
+    for (const run of active("stack-ci")) now.push({ text: `Stack CI trigger running${run.issue ? ` for #${run.issue}` : ""}`, open: `run:${run.id}` });
     // A later dry run does not undo a partial archive, so judge the latest applied reset.
     const applied = cycleRuns.find((r) => r.kind === "reset" && !DRY_RUN_RE.test(r.title ?? ""));
     if (review.length) now.push({ text: `${issueList(review.map((p) => p.number))} awaiting review`, open: review.length === 1 ? `pr:${review[0].number}` : "station:review" });
@@ -1123,17 +1173,23 @@ export function narrativeOf({ cycleRuns, items, prs, config }) {
         attentionIssues.add(item.number);
         attention.push({ text: `#${item.number} blocked (${config.labels.blocked})`, open: `item:${item.number}` });
     }
-    const latestWorker = new Map();
-    for (const run of cycleRuns.filter((r) => r.kind === "worker")) if (!latestWorker.has(run.issue ?? `run-${run.id}`)) latestWorker.set(run.issue ?? `run-${run.id}`, run);
-    for (const run of latestWorker.values()) {
-        if (run.andon && !attentionIssues.has(run.issue)) attention.push({ text: `Worker run ${run.id}${run.issue ? ` for #${run.issue}` : ""} failed`, open: `run:${run.id}` });
-    }
-    for (const kind of ["assessment", "intake"]) {
-        const latest = cycleRuns.find((r) => r.kind === kind);
-        if (latest?.andon) attention.push({ text: `${kind === "intake" ? "Intake" : "Assessment"} run ${latest.id} failed`, open: `run:${latest.id}` });
+    // Only unresolved failures need a person; one entry per issue (or per kind for intake and assessment).
+    const seen = new Set();
+    for (const f of ledger.filter((x) => x.state === "open")) {
+        const key = f.kind === "worker" ? (f.issue ? `issue-${f.issue}` : `run-${f.runId}`) : f.kind;
+        if (seen.has(key) || (f.issue && attentionIssues.has(f.issue))) continue;
+        seen.add(key);
+        attention.push({ text: f.kind === "worker" ? `Worker run ${f.runId}${f.issue ? ` for #${f.issue}` : ""} failed` : `${f.name} failed`, open: `run:${f.runId}` });
     }
     for (const pr of open.filter((p) => p.ci.state === "failed")) attention.push({ text: `#${pr.number} CI failing`, open: `pr:${pr.number}` });
-    for (const pr of open.filter(sizeAndon)) attention.push({ text: `#${pr.number} over the ${pr.budget}-line budget (advisory)`, open: `pr:${pr.number}` });
+    // Only the latest trigger per issue counts; a later successful one supersedes a failure.
+    const latestTrigger = new Map();
+    for (const run of cycleRuns.filter((r) => r.kind === "stack-ci" && r.issue)) if (!latestTrigger.has(run.issue)) latestTrigger.set(run.issue, run);
+    for (const run of latestTrigger.values()) {
+        if (ciTriggerOf(run).failed) attention.push({ text: `Stack CI trigger for #${run.issue} failed: later parts may have no CI`, open: `run:${run.id}` });
+    }
+    // Advisory: shown, but it does not block anything.
+    for (const pr of open.filter(sizeAndon)) attention.push({ text: `#${pr.number} over the ${pr.budget}-line budget (advisory)`, open: `pr:${pr.number}`, advisory: true });
     if (applied && !isActive(applied) && applied.conclusion !== "success") {
         attention.push({ text: `Reset run ${applied.id} ${conclusionText(applied.conclusion)}: cycle not restarted, some items may be archived`, open: `run:${applied.id}` });
     }
@@ -1151,7 +1207,8 @@ export function narrativeOf({ cycleRuns, items, prs, config }) {
         const merged = prs.filter((p) => p.state === "MERGED").length;
         now.push({ text: items.length ? `Nothing running. ${plural(prs.length, "PR")} this cycle${merged ? `, ${merged} merged` : ""}` : "Nothing running", open: null });
     }
-    return { now, next, attention };
+    const resolved = ledger.filter((f) => f.state === "resolved").map((f) => ({ text: f.label, open: f.by.open }));
+    return { now, next, attention, resolved };
 }
 
 // ---------------------------------------------------------------- policy
@@ -1209,12 +1266,26 @@ function findKeys(node, pattern, path = []) {
     return found;
 }
 
+// gh-aw AI Credits caps (max-ai-credits, max-daily-ai-credits): a number or a
+// "500K"/"2M" string; a negative value turns the cap off.
+export function parseCredits(value) {
+    if (value == null || value === "") return null;
+    const raw = String(value).trim();
+    const m = /^(-?\d+(?:\.\d+)?)\s*([KkMm])?$/.exec(raw);
+    if (!m) return { value: null, disabled: false, raw, invalid: true };
+    const n = Number(m[1]) * ({ k: 1e3, m: 1e6 }[m[2]?.toLowerCase()] ?? 1);
+    return n < 0 ? { value: null, disabled: true, raw } : { value: n, disabled: false, raw };
+}
+
+// The per-run AIC cap that applied to runs of this kind, when one is set.
+export const runCapOf = (policy, kind) => policy?.[kind]?.maxAiCredits?.value ?? null;
+
 // "How the work is done", read from the agentic workflow sources (frontmatter)
 // plus the canvas config. Observed models come from gh-aw run records.
 export function policyOf(source, config, runs) {
-    const base = { wipLimit: config.wipLimit, lineBudget: config.lineBudget };
+    const base = { wipLimit: config.wipLimit, lineBudget: config.lineBudget, maxParts: config.maxParts, allowedFiles: config.allowedFiles };
     if (!source || !source.ok) {
-        return { status: "unavailable", at: source?.at ?? null, notes: [source?.error ?? "Workflow sources were not collected"], ...base, intake: null, worker: null, retries: null, aicCaps: [] };
+        return { status: "unavailable", at: source?.at ?? null, notes: [source?.error ?? "Workflow sources were not collected"], ...base, intake: null, worker: null, retries: null };
     }
     const read = (kind) => {
         const file = source.value?.[kind];
@@ -1237,7 +1308,8 @@ export function policyOf(source, config, runs) {
             // gh-aw runs threat detection before safe outputs unless the workflow turns it off.
             threatDetection: !(outputs["threat-detection"] === false || outputs["threat-detection"]?.enabled === false),
             retries: findKeys(fm, /retr(y|ies)/i),
-            aicCaps: findKeys(fm, /(^|-)aic(-|$)|credit/i),
+            maxAiCredits: parseCredits(fm["max-ai-credits"]),
+            maxDailyAiCredits: parseCredits(fm["max-daily-ai-credits"]),
         };
     };
     const intake = read("intake");
@@ -1252,17 +1324,21 @@ export function policyOf(source, config, runs) {
         intake,
         worker,
         retries: retries.length ? retries : null,
-        aicCaps: [...(intake?.aicCaps ?? []), ...(worker?.aicCaps ?? [])],
     };
 }
 
 // ---------------------------------------------------------------- reset preview
 
 const RESET_ACTION_KINDS = [
+    // Reset v2 also removes the assessment output. Anchored to removal verbs so
+    // "Cancel AW Demo: Assessment run …" still counts as a run.
+    [/^(Delete|Remove|Clear)\b.*assessment/i, "assessment"],
     [/^Cancel /, "runs"],
     [/^Close PR #/, "prs"],
     [/^Delete branch /, "branches"],
     [/^Close issue #/, "issues"],
+    // Reset v2 deletes issues when it has an admin token.
+    [/^Delete issue #/, "deletedIssues"],
     [/^Relabel (issue|PR) #/, "archived"],
     [/^(Close|Label) workflow failure report/, "reports"],
     [/^Dispatch /, "restart"],
@@ -1279,7 +1355,7 @@ export function parseResetPlan(log) {
         const text = m[1];
         actions.push({ kind: RESET_ACTION_KINDS.find(([re]) => re.test(text))?.[1] ?? "other", text });
     }
-    const counts = Object.fromEntries(["runs", "prs", "branches", "issues", "archived", "reports", "restart", "other"].map((k) => [k, actions.filter((a) => a.kind === k).length]));
+    const counts = Object.fromEntries(["runs", "prs", "branches", "issues", "deletedIssues", "archived", "reports", "assessment", "restart", "other"].map((k) => [k, actions.filter((a) => a.kind === k).length]));
     return { actions, counts, nothing: actions.length === 0 };
 }
 
@@ -1318,7 +1394,44 @@ function laneOf(run) {
         outcome: run.outcome?.text ?? null,
         outcomeState: run.outcome?.state ?? null,
         usage: run.usage,
+        cap: run.cap ?? null,
+        capPct: capPctOf(run),
+        dispatchedBy: run.dispatchedBy ?? null,
     };
+}
+
+// Dispatch waves: worker runs one intake run dispatched form a wave. Without known
+// lineage, runs created within WAVE_GAP_MS of the wave's latest start join it (intake
+// dispatches 5s apart); a manual rerun later is its own wave even if it overlaps.
+// The Gantt zooms to a wave so a parallel burst stays readable inside a long cycle.
+const WAVE_GAP_MS = 2 * 60_000;
+export function dispatchWaves(runs, now) {
+    const end = (r) => t(r.endedAt ?? now);
+    const waves = [];
+    for (const run of [...runs].sort((a, b) => t(a.createdAt) - t(b.createdAt))) {
+        const wave = waves.at(-1);
+        const by = run.dispatchedBy ?? null;
+        const sameDispatcher = by != null && wave?.dispatchers.has(by);
+        const nearby = wave && t(run.createdAt) - wave.lastStart <= WAVE_GAP_MS && (by == null || wave.dispatchers.size === 0 || wave.dispatchers.has(by));
+        if (wave && (sameDispatcher || nearby)) {
+            wave.runs.push(run);
+            wave.lastStart = t(run.createdAt);
+            wave.lastEnd = Math.max(wave.lastEnd, end(run));
+        } else waves.push({ runs: [run], lastStart: t(run.createdAt), lastEnd: end(run), dispatchers: new Set() });
+        if (by != null) waves.at(-1).dispatchers.add(by);
+    }
+    const shaped = waves.map((w, index) => ({
+        index,
+        runIds: w.runs.map((r) => r.id),
+        size: w.runs.length,
+        start: w.runs[0].createdAt,
+        end: w.runs.some(isActive) ? null : new Date(w.lastEnd).toISOString(),
+        active: w.runs.some(isActive),
+        dispatchedBy: [...w.dispatchers],
+    }));
+    // Default: the live wave; else the latest parallel wave; else the latest.
+    const pick = shaped.findLast((w) => w.active) ?? shaped.findLast((w) => w.size > 1) ?? shaped.at(-1) ?? null;
+    return { waves: shaped, defaultWave: pick?.index ?? null };
 }
 
 // ---------------------------------------------------------------- state
@@ -1337,6 +1450,8 @@ export function buildState(raw, options = {}) {
     const current = cycles.length - 1;
     const inCycle = (iso, index = current) => cycleIndexAt(cycles, iso) === index;
     const cycleRuns = allRuns.filter((r) => inCycle(r.createdAt)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const policy = policyOf(raw.policy, config, cycleRuns);
+    for (const run of cycleRuns) run.cap = runCapOf(policy, run.kind);
 
     const factoryPrs = (raw.prs?.value ?? []).filter((p) => isFactoryPr(p, config)).map((p) => shapePr(p, config));
     const cyclePrs = factoryPrs.filter((p) => inCycle(p.createdAt));
@@ -1349,6 +1464,8 @@ export function buildState(raw, options = {}) {
         if (pr.markerStatus.state === "unstamped" && (runsByIssue.get(pr.issue) ?? []).some(isActive)) pr.markerStatus = markerStatus(null, pr.cycleLabel, true);
     }
     const intakeRuns = cycleRuns.filter((r) => r.kind === "intake");
+    ctx.ciTriggersByIssue = new Map();
+    for (const run of cycleRuns) if (run.kind === "stack-ci" && run.issue) mapGet(ctx.ciTriggersByIssue, run.issue, () => []).push(ciTriggerOf(run));
 
     const issues = (raw.issues?.value ?? []).filter((i) => labelNames(i.labels).includes(config.labels.demo));
     const cycleIssues = issues.filter((i) => inCycle(i.createdAt));
@@ -1369,7 +1486,7 @@ export function buildState(raw, options = {}) {
     const merged = cyclePrs.filter((p) => p.state === "MERGED").length;
     // CI and size runs surface through PR checks; a CI run that never ran (closed or
     // unapproved PR) must not count as a factory error.
-    const failures = cycleRuns.filter((r) => r.andon && AGENTIC_KINDS.includes(r.kind));
+    const ledger = failureLedger(cycleRuns, items, cyclePrs);
     const usagePartial = usageRollup.total.pending || usageRollup.total.unavailable
         ? `${usageRollup.total.pending + usageRollup.total.unavailable} of ${usageRollup.total.runs} agentic runs not yet measured` : null;
 
@@ -1397,13 +1514,10 @@ export function buildState(raw, options = {}) {
     const resetRun = allRuns.find((r) => r.kind === "reset") ?? null;
     const peak = peakConcurrency(workerRuns, now);
 
-    const narrative = narrativeOf({ cycleRuns, items, prs: cyclePrs, config });
-    let overall = "idle";
+    const narrative = narrativeOf({ cycleRuns, items, prs: cyclePrs, config, ledger });
     const errors = [raw.issues, raw.prs, raw.runs].filter((s) => s && !s.ok).map((s) => s.error);
-    if (errors.length === 3) overall = "unavailable";
-    else if (cycleRuns.some((r) => AGENTIC_KINDS.includes(r.kind) && isActive(r))) overall = "working";
-    else if (stations.some((s) => s.status === "stopped") || narrative.attention.length) overall = "attention";
-    else if (delivered) overall = "delivered";
+    const { overall, overallNote } = overallOf({ errors, resetRun, cycleRuns, stations, narrative, prs: cyclePrs, items });
+    const waves = dispatchWaves(workerRuns, now);
 
     return {
         repo: raw.repo,
@@ -1411,14 +1525,15 @@ export function buildState(raw, options = {}) {
         now: nowIso,
         fixture: raw.fixture ?? null,
         overall,
+        overallNote,
         errors,
         config: {
-            wipLimit: config.wipLimit, lineBudget: config.lineBudget, labels: config.labels, workflows: config.workflows, adoptionUrl: config.adoptionUrl,
+            wipLimit: config.wipLimit, lineBudget: config.lineBudget, maxParts: config.maxParts, labels: config.labels, workflows: config.workflows, adoptionUrl: config.adoptionUrl,
             source: raw.configSource ?? { found: false, path: ".github/aw-factory.json", url: null, error: null },
             // null when the workflow list could not be read.
             sizeCheckFound: Array.isArray(raw.workflowNames) ? raw.workflowNames.includes(config.workflows.sizeCheck) : null,
         },
-        policy: policyOf(raw.policy, config, cycleRuns),
+        policy,
         cycle: {
             id: cycleId,
             start: currentCycle.start,
@@ -1430,7 +1545,7 @@ export function buildState(raw, options = {}) {
         signals: {
             leadTime: { medianMs: median(leadTimes), samples: leadTimes.length },
             throughput: { prs: delivered, merged, sinceMs: currentCycle.start ? span(currentCycle.start, now) : null },
-            errors: errorSignal(failures, items, cyclePrs),
+            errors: errorSignal(ledger, items, cyclePrs),
             queueDepth: items.filter((i) => i.stage === "queue").length,
             wip: { busy: activeWorkers.filter((r) => r.status === "in_progress").length, waiting: activeWorkers.filter((r) => r.status !== "in_progress").length, limit: config.wipLimit },
             // Per opened PR always; per merged PR only once something has merged.
@@ -1454,8 +1569,10 @@ export function buildState(raw, options = {}) {
         stations,
         narrative,
         lanes: {
-            lanes: laneRuns.map((r) => laneOf(r)),
+            lanes: laneRuns.map((r) => ({ ...laneOf(r), wave: waves.waves.find((w) => w.runIds.includes(r.id))?.index ?? null })),
             axis: { start: axisStart, end: axisEnd },
+            waves: waves.waves,
+            defaultWave: waves.defaultWave,
             busy: activeWorkers.filter((r) => r.status === "in_progress").length,
             waiting: activeWorkers.filter((r) => r.status !== "in_progress").length,
             limit: config.wipLimit,
@@ -1463,7 +1580,8 @@ export function buildState(raw, options = {}) {
             panel: panelState([raw.runs], workerRuns.length, [workerRuns.some((r) => r.jobsState === "unavailable") ? "Step status unavailable for some runs" : null]),
         },
         stacks: {
-            stacks: buildStacks(cyclePrs, new Map(items.map((i) => [i.number, i.findings.length]))),
+            stacks: buildStacks(cyclePrs, new Map(items.map((i) => [i.number, i.findings.length])))
+                .map((s) => ({ ...s, ciTrigger: s.issue ? ctx.ciTriggersByIssue.get(s.issue)?.[0] ?? null : null })),
             budget: config.lineBudget,
             panel: panelState([raw.prs], cyclePrs.length),
         },
@@ -1480,14 +1598,69 @@ export function buildState(raw, options = {}) {
 // Advisory PR size andon: over the line budget, or the size check itself failed.
 export const sizeAndon = (pr) => pr.state === "OPEN" && (pr.overBudget || pr.size.state === "failed");
 
-// Distinct incidents this cycle: a blocked issue whose worker run failed counts once.
-function errorSignal(failedRuns, items, prs) {
+// Every failed agentic run this cycle and whether later work resolved it. A failure is
+// resolved once a later run of the same kind (and, for workers, the same issue)
+// succeeds and the issue is not blocked; it is retrying while that later run is
+// still going, and open otherwise. Newest first, like cycleRuns.
+export function failureLedger(cycleRuns, items, prs) {
+    const blocked = new Set(items.filter((i) => i.stage === "blocked").map((i) => i.number));
+    const byStart = (a, b) => a.createdAt.localeCompare(b.createdAt);
+    return cycleRuns.filter((r) => r.andon && AGENTIC_KINDS.includes(r.kind)).map((run) => {
+        const name = run.kind === "worker" ? (run.issue ? `#${run.issue}` : `Worker run ${run.id}`) : `${run.kind === "intake" ? "Intake" : "Assessment"} run ${run.id}`;
+        const entry = { runId: run.id, kind: run.kind, issue: run.issue ?? null, url: run.url, createdAt: run.createdAt, conclusion: run.conclusion, name };
+        if (run.kind === "worker" && (!run.issue || blocked.has(run.issue))) return { ...entry, state: "open", by: null };
+        const later = cycleRuns.filter((r) => r.kind === run.kind && r.id !== run.id && r.createdAt > run.createdAt && (run.kind !== "worker" || r.issue === run.issue));
+        const success = later.filter((r) => !isActive(r) && r.conclusion === "success").sort(byStart)[0];
+        if (success) {
+            const pr = run.kind === "worker" ? prs.filter((p) => p.issue === run.issue && p.createdAt > run.createdAt).sort(byStart)[0] : null;
+            const by = pr ? { text: `PR #${pr.number}`, open: `pr:${pr.number}`, url: pr.url } : { text: `run ${success.id}`, open: `run:${success.id}`, url: success.url };
+            return { ...entry, state: "resolved", by, label: `${name} → ${by.text}` };
+        }
+        const retry = later.find(isActive);
+        if (retry) return { ...entry, state: "retrying", by: { text: `run ${retry.id}`, open: `run:${retry.id}`, url: retry.url } };
+        return { ...entry, state: "open", by: null };
+    });
+}
+
+// Open incidents this cycle (a blocked issue whose worker run failed counts once),
+// plus failures that later work resolved, listed separately.
+function errorSignal(ledger, items, prs) {
+    const unresolved = ledger.filter((f) => f.state !== "resolved");
     const incidents = new Set();
-    for (const run of failedRuns) incidents.add(run.issue ? `issue-${run.issue}` : `run-${run.id}`);
+    for (const f of unresolved) incidents.add(f.issue ? `issue-${f.issue}` : `run-${f.runId}`);
     for (const item of items) if (item.stage === "blocked") incidents.add(`issue-${item.number}`);
     const failingPrs = prs.filter((p) => p.state === "OPEN" && p.ci.state === "failed");
     for (const pr of failingPrs) incidents.add(`pr-${pr.number}`);
-    return { count: incidents.size, failedRuns: failedRuns.length, failingPrs: failingPrs.length, blocked: items.filter((i) => i.stage === "blocked").length };
+    return {
+        count: incidents.size,
+        failedRuns: ledger.length,
+        openFailedRuns: ledger.filter((f) => f.state === "open").length,
+        retrying: ledger.filter((f) => f.state === "retrying").length,
+        resolved: ledger.filter((f) => f.state === "resolved").map((f) => ({ runId: f.runId, issue: f.issue, label: f.label, by: f.by })),
+        failingPrs: failingPrs.length,
+        blocked: items.filter((i) => i.stage === "blocked").length,
+    };
+}
+
+// The header's one-word state, in priority order. It must never overclaim:
+// "delivered" needs a merged PR and nothing still open.
+export function overallOf({ errors, resetRun, cycleRuns, stations, narrative, prs, items }) {
+    const open = prs.filter((p) => p.state === "OPEN");
+    const merged = prs.filter((p) => p.state === "MERGED").length;
+    const blocking = narrative.attention.filter((a) => !a.advisory);
+    const prList = (list) => list.map((p) => `#${p.number}`).join(", ");
+    if (errors.length === 3) return { overall: "unavailable", overallNote: "Issues, PRs and runs could not be loaded" };
+    if (resetRun && isActive(resetRun) && !isDryRun({ displayTitle: resetRun.title })) return { overall: "resetting", overallNote: `Reset run ${resetRun.id} is running` };
+    if (cycleRuns.some((r) => AGENTIC_KINDS.includes(r.kind) && isActive(r))) return { overall: "working", overallNote: narrative.now.map((p) => p.text).join(" · ") };
+    if (blocking.length || stations.some((s) => s.status === "stopped")) {
+        return { overall: "blocked", overallNote: blocking.length ? `${blocking[0].text}${blocking.length > 1 ? ` (+${blocking.length - 1} more)` : ""}` : "A station stopped" };
+    }
+    const awaitingCi = open.filter((p) => p.ci.state !== "passed" || p.size.state === "running");
+    if (awaitingCi.length) return { overall: "awaiting-ci", overallNote: `${prList(awaitingCi)} waiting for CI` };
+    if (open.length) return { overall: "awaiting-review", overallNote: `${prList(open)} passed CI; a person reviews and merges` };
+    if (merged) return { overall: "delivered", overallNote: `${merged} merged, nothing open` };
+    const queued = items.filter((i) => i.stage === "queue").length;
+    return { overall: "idle", overallNote: queued ? `Nothing running · ${queued} queued for the next worker` : "Nothing running" };
 }
 
 function compactRun(run) {
@@ -1497,6 +1670,7 @@ function compactRun(run) {
         activeMs: run.activeMs, durationMs: run.durationMs, issue: run.issue, issueVia: run.issueVia,
         dispatchedBy: run.dispatchedBy, current: run.current, andon: run.andon, usage: run.usage, outcome: run.outcome ?? null,
         safeOutputs: run.safeOutputs, detection: run.detection, jobsState: run.jobsState,
+        cap: run.cap ?? null, capPct: capPctOf(run),
     };
 }
 
@@ -1509,6 +1683,7 @@ export function buildRunDetail(raw, runId, audit) {
     const ctx = { raw, config, now: nowIso, nowIso, dispatched: dispatchLineage(raw.usage?.records) };
     const shaped = shapeRun(run, ctx);
     if (!shaped.kind) return null;
+    shaped.cap = runCapOf(policyOf(raw.policy, config, []), shaped.kind);
     if (shaped.kind === "worker") {
         const prs = (raw.prs?.value ?? []).filter((p) => isFactoryPr(p, config)).map((p) => shapePr(p, config)).filter((p) => p.issue === shaped.issue);
         shaped.outcome = workerOutcome(shaped, prs);

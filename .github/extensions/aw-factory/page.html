@@ -66,11 +66,18 @@
   @keyframes pulse { 50% { opacity: .2; } }
   @media (prefers-reduced-motion: reduce) { .badge.live::before { animation: none; } }
 
-  /* header */
+  /* header: one row of title, context and actions; config and notes on a second line */
   header { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--border); }
-  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 20px 8px; }
-  .bar h1 { margin: 0; font-size: 16px; line-height: 22px; font-weight: 600; }
+  .bar { display: flex; flex-wrap: nowrap; align-items: center; gap: 16px; padding: 10px 20px 2px; }
+  .bar h1 { margin: 0; font-size: 16px; line-height: 22px; font-weight: 600; flex: none; white-space: nowrap; }
+  .bar > #overall, .bar > button { flex: none; white-space: nowrap; }
   .meta { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--muted); font-size: 12px; }
+  .bar .meta { flex-wrap: nowrap; min-width: 0; overflow: hidden; }
+  .bar .meta > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+  .bar .meta > span:first-child { flex-shrink: 0; }
+  .meta2 { flex-wrap: nowrap; padding: 0 20px 7px; min-width: 0; }
+  .meta2 > span { white-space: nowrap; }
+  .meta2 > #overall-note { margin-left: auto; min-width: 0; }
   .meta b { color: var(--fg); font-weight: 600; }
   .spacer { flex: 1; }
   .signals { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--border); }
@@ -153,8 +160,13 @@
   .lane-label .ttl { font-weight: 600; }
   .lane-label .clamp2 { font-size: 12px; line-height: 15px; }
   .lane-label .clamp2 b { font-weight: 600; }
+  .lane-label .lane-title { font-size: 12px; line-height: 15px; }
+  .lane-label .lane-title b { font-weight: 600; }
   .lane-meta { display: flex; gap: 6px; align-items: center; min-width: 0; font-size: 11px; color: var(--muted); white-space: nowrap; }
-  .lane-meta .mtag { font-family: var(--mono); font-size: 10px; border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; color: var(--fg); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  /* Titles ellipsize; times and model badges never do. */
+  .lane-meta .num, .lane-meta .mtag { flex: none; }
+  .lane-meta .mtag { font-family: var(--mono); font-size: 10px; border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; color: var(--fg); }
+  .lanes-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 0 0 6px; font-size: 12px; color: var(--muted); }
   .track { position: relative; height: 24px; background: repeating-linear-gradient(90deg, transparent 0 calc(var(--tick, 20%) - 1px), color-mix(in srgb, var(--border) 60%, transparent) calc(var(--tick, 20%) - 1px) var(--tick, 20%)); border-radius: 4px; }
   .seg { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; border: 1px solid var(--tone); background: color-mix(in srgb, var(--tone) 20%, var(--bg)); font-size: 10px; line-height: 18px; padding: 0 4px; color: var(--fg); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 3px; }
   .seg.wait { --tone: var(--muted); background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--muted) 14%, var(--bg)) 0 4px, var(--bg) 4px 8px); border-style: dashed; color: var(--muted); }
@@ -176,6 +188,7 @@
   .budget { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--muted) 18%, var(--bg)); overflow: hidden; }
   .budget > span { display: block; height: 100%; background: var(--tone); }
   .checks { display: flex; flex-wrap: wrap; gap: 4px; }
+  .ci-trigger { padding: 0 0 8px 128px; margin-top: -4px; }
 
   /* tables */
   table { width: 100%; border-collapse: collapse; }
@@ -269,13 +282,13 @@
       <span>Repository <b id="repo">—</b></span>
       <span id="cycle">Cycle <b>—</b></span>
       <span id="collected">Collected <b>—</b></span>
-      <span id="config">Config <b>—</b></span>
     </div>
     <div class="spacer"></div>
     <span id="overall"><span class="badge t-gray">Loading</span></span>
     <button id="refresh" type="button">Refresh</button>
     <button id="reset" type="button" class="danger">Reset demo…</button>
   </div>
+  <div class="meta meta2"><span id="config">Config <b>—</b></span><span id="tznote"></span><span id="overall-note" class="ellipsis"></span></div>
   <section class="signals" aria-label="Golden signals for the current cycle">
     <div class="signal" id="sig-lead"><div class="k">Lead time</div><div class="v">—</div><div class="s">median, issue created → PR opened</div></div>
     <div class="signal" id="sig-throughput"><div class="k">Throughput</div><div class="v">—</div><div class="s">PRs opened this cycle</div></div>
@@ -346,7 +359,7 @@
     <label class="small"><input type="checkbox" id="reset-restart"> Start a new cycle afterwards (restart intake)</label>
     <p class="muted xs" style="margin:8px 0 0">main, workflows, secrets and repository settings are not changed. Earlier cycles stay visible here as totals.</p>
     <div class="dialog-actions">
-      <button value="cancel" type="submit">Cancel</button>
+      <button value="cancel" type="submit" id="reset-cancel">Cancel</button>
       <button type="button" id="reset-preview">Preview reset (dry run)</button>
       <button type="button" id="reset-apply" class="danger" disabled>Reset demo</button>
     </div>
@@ -361,7 +374,7 @@ const FAST_REFRESH_MS = 15000, SLOW_REFRESH_MS = 45000, TICK_MS = 5000, DRAWER_P
 const params = new URLSearchParams(location.search);
 if (["dark", "light"].includes(params.get("theme"))) document.documentElement.dataset.theme = params.get("theme");
 
-let state = null, lastOk = 0, lastError = null, resetMessage = null, refreshTimer = null, usageView = "stage";
+let state = null, lastOk = 0, lastError = null, resetMessage = null, refreshTimer = null, usageView = "stage", laneView = "wave", resetWatch = null;
 let drawer = null, drawerRun = null, drawerTimer = null, drawerTrigger = null;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -395,7 +408,10 @@ const since = (iso) => iso ? nowMs() - Date.parse(iso) : null;
 const tz = (() => { const o = -new Date().getTimezoneOffset(); const s = o >= 0 ? "+" : "−"; return `UTC${s}${String(Math.floor(Math.abs(o) / 60)).padStart(2, "0")}:${String(Math.abs(o) % 60).padStart(2, "0")}`; })();
 
 // ------------------------------------------------------------ status vocabularies (text always, color never alone)
-const OVERALL = { idle: ["Idle", "gray"], working: ["Working", "blue", true], attention: ["Needs attention", "red"], delivered: ["Delivered", "green"], unavailable: ["Data unavailable", "amber"] };
+const OVERALL = {
+  idle: ["Idle", "gray"], working: ["Working", "blue", true], blocked: ["Blocked", "red"], "awaiting-ci": ["Awaiting CI", "teal"],
+  "awaiting-review": ["Awaiting review", "purple"], delivered: ["Delivered", "green"], resetting: ["Resetting", "amber", true], unavailable: ["Data unavailable", "amber"],
+};
 const STATION = { active: ["Running", "blue", true], waiting: ["Waiting", "amber"], stopped: ["Stopped", "red"], done: ["Done", "green"], idle: ["Idle", "gray"] };
 const STAGE = {
   intake: ["Intake", "gray"], queue: ["Queued", "amber"], worker: ["Worker running", "blue", true], "worker-failed": ["Worker failed", "red"],
@@ -458,13 +474,20 @@ function renderHeader() {
   const start = c.start ? ` · since ${esc(dateTime(c.start))}${c.resetUrl ? ` (${ext(c.resetUrl, "reset run")})` : ""}` : " · no reset in view";
   $("cycle").innerHTML = `Cycle ${label}${start}`;
   const stale = nowMs() - lastOk > 2 * SLOW_REFRESH_MS;
-  $("collected").innerHTML = `Collected <b class="num">${clock(state.fetchedAt)}</b>${stale ? " (stale)" : ""} · times are local (${tz})`;
+  $("collected").innerHTML = `Collected <b class="num">${clock(state.fetchedAt)}</b>${stale ? " (stale)" : ""}`;
+  $("tznote").textContent = `Times are local (${tz})`;
   const cs = state.config.source;
   $("config").innerHTML = `Config <b>${cs.found ? ext(cs.url, esc(cs.path)) : "defaults"}</b>${cs.error ? ` <span style="color:var(--amber)">(could not read ${esc(cs.path)})</span>` : cs.found ? "" : ` (no ${esc(cs.path)})`} · ${ext(state.config.adoptionUrl, "adoption checklist")}`;
-  const [text, tone, live] = state.fixture ? ["Fixture data", "purple"] : OVERALL[state.overall] ?? OVERALL.idle;
-  setHTML($("overall"), badge(text, tone, live));
-  $("reset").disabled = !RESET_ENABLED;
-  $("reset").title = RESET_ENABLED ? "" : "Reset is disabled for fixture data";
+  // A reset this page dispatched is tracked here until it finishes, even before the run list shows it.
+  const tracking = resetWatch && resetWatch.status !== "completed";
+  const key = tracking ? "resetting" : state.overall;
+  const [text, tone, live] = state.fixture ? ["Fixture data", "purple"] : OVERALL[key] ?? OVERALL.idle;
+  const note = state.fixture ? `Fixture: ${state.overallNote ?? ""}` : tracking ? `Reset run ${resetWatch.runId}: ${resetWatch.status.replace(/_/g, " ")}` : state.overallNote ?? "";
+  const resetUrl = tracking ? resetWatch.url : key === "resetting" ? state.reset?.url : null;
+  setHTML($("overall"), `<span title="${esc(note)}">${resetUrl ? ext(resetUrl, badge(text, tone, live)) : badge(text, tone, live)}</span>`);
+  setHTML($("overall-note"), note ? `<span class="muted">${esc(text)}:</span> ${esc(note)}` : "");
+  $("reset").disabled = !RESET_ENABLED || tracking;
+  $("reset").title = !RESET_ENABLED ? "Reset is disabled for fixture data" : tracking ? "A reset is running" : "";
 
   const sig = state.signals;
   const setSig = (id, value, sub, tone) => {
@@ -478,9 +501,14 @@ function renderHeader() {
     sig.leadTime.samples ? `median of ${sig.leadTime.samples}, issue created → PR opened` : "no PRs yet this cycle");
   const elapsed = sig.throughput.sinceMs != null ? ` in ${dur(sig.throughput.sinceMs)}` : "";
   setSig("sig-throughput", `${sig.throughput.prs} <small>PR${sig.throughput.prs === 1 ? "" : "s"}</small>`, `opened this cycle${elapsed} · ${sig.throughput.merged} merged`);
-  const errParts = [`${sig.errors.failedRuns} failed run${sig.errors.failedRuns === 1 ? "" : "s"}`, `${sig.errors.blocked} blocked`];
-  if (sig.errors.failingPrs) errParts.push(`${sig.errors.failingPrs} failing PR${sig.errors.failingPrs === 1 ? "" : "s"}`);
-  setSig("sig-errors", `${sig.errors.count}`, `${errParts.join(" · ")} (distinct incidents)`, sig.errors.count ? "red" : null);
+  const E = sig.errors;
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const failedText = !E.failedRuns ? "0 failed runs"
+    : `${plural(E.failedRuns, "failed run")}${E.resolved.length === E.failedRuns ? " · resolved" : E.resolved.length ? ` · ${E.resolved.length} resolved` : ""}${E.retrying ? ` · ${E.retrying} retrying` : ""}`;
+  const errParts = [failedText, `${E.blocked} blocked`];
+  if (E.failingPrs) errParts.push(plural(E.failingPrs, "failing PR"));
+  const resolvedLinks = E.resolved.length ? `<br>Resolved: ${E.resolved.map((r) => `<a href="#" data-open="${esc(r.by.open)}">${esc(r.label)}</a>`).join(", ")}` : "";
+  setSig("sig-errors", `${E.count}${E.failedRuns || E.count ? " <small>open</small>" : ""}`, `${errParts.join(" · ")}${resolvedLinks}`, E.count ? "red" : null);
   setSig("sig-queue", `${sig.queueDepth}`, "issues waiting for a worker");
   setSig("sig-wip", `${sig.wip.busy} <small>of ${sig.wip.limit} busy</small>`, `Limit: ${sig.wip.limit} at once · ${sig.wip.waiting} waiting for a runner<br>Peak this cycle: ${state.lanes.peak.peak} in parallel`);
   const u = state.usage.total;
@@ -525,11 +553,23 @@ function renderPolicy() {
   };
   const unavailable = (x) => [`<span style="color:var(--amber)">Unavailable: ${esc(x?.error ?? P.notes?.[0] ?? "workflow source not found")}</span>`];
   const i = P.intake, w = P.worker;
-  fill(cells[0], "Intake", i, i && !i.error ? [model(i) + seen(i), i.maxIssues != null && `≤${i.maxIssues} issues per run`, i.maxDispatch != null && `≤${i.maxDispatch} workers dispatched`, i.timeoutMinutes != null && `${i.timeoutMinutes} min timeout`] : unavailable(i));
-  fill(cells[1], "Worker", w, w && !w.error ? [model(w) + seen(w), w.maxPrs != null && `${w.maxPrs} PR per run`, `≤${P.lineBudget} changed lines per PR`, `${P.wipLimit} at once`, w.timeoutMinutes != null && `${w.timeoutMinutes} min timeout`] : unavailable(w));
+  const credits = (v) => v >= 1e6 ? `${v / 1e6}M` : v >= 1e4 ? `${v / 1e3}K` : String(v);
+  const capText = (x) => {
+    const run = x.maxAiCredits, day = x.maxDailyAiCredits;
+    const parts = [run?.disabled ? "per-run AIC cap off" : run?.value != null ? `cap ${credits(run.value)} AIC/run` : null,
+      day?.disabled ? "daily cap off" : day?.value != null ? `${credits(day.value)} AIC/day` : null].filter(Boolean);
+    return parts.length ? parts.join(", ") : null;
+  };
+  fill(cells[0], "Intake", i, i && !i.error ? [model(i) + seen(i), i.maxIssues != null && `≤${i.maxIssues} issues per run`, i.maxDispatch != null && `≤${i.maxDispatch} workers dispatched`, i.timeoutMinutes != null && `${i.timeoutMinutes} min timeout`, capText(i)] : unavailable(i));
+  fill(cells[1], "Worker", w, w && !w.error ? [model(w) + seen(w), w.maxPrs != null && `${w.maxPrs} PR per run`, `≤${P.lineBudget} changed lines per PR`, P.maxParts && `≤${P.maxParts} PRs per stack`, `${P.wipLimit} at once`, w.timeoutMinutes != null && `${w.timeoutMinutes} min timeout`, capText(w)] : unavailable(w));
+  // Spend bound per intake run, derived only from the caps and the dispatch limit.
+  const iCap = i?.maxAiCredits?.value, wCap = w?.maxAiCredits?.value, fanout = i?.maxDispatch ?? P.wipLimit;
+  const bound = iCap != null && wCap != null ? `spend per intake run ≤ ${credits(iCap)} + ${fanout} × ${credits(wCap)} = ${credits(iCap + fanout * wCap)} AIC (gh-aw caps)`
+    : [i, w].some((x) => x && !x.error && x.maxAiCredits?.value != null) ? "AIC cap set on only one workflow" : "No AIC cap in frontmatter (gh-aw default applies)";
   fill(cells[2], "Guardrails", null, P.status === "unavailable" ? unavailable(null) : [
     P.retries ? `Retries: ${esc(P.retries.map((r) => r.key).join(", "))}` : "No automatic retries configured",
-    P.aicCaps.length ? `AIC cap: ${esc(P.aicCaps.map((c) => `${c.key} ${c.value}`).join(", "))}` : "No per-run AIC cap set in frontmatter",
+    bound,
+    P.allowedFiles?.length && `edits limited to ${P.allowedFiles.length} path${P.allowedFiles.length === 1 ? "" : "s"} (${esc(P.allowedFiles.join(", "))})`,
     w?.fallbackAsIssue === false && "a PR never falls back to an issue",
     [i, w].every((x) => x && !x.error) && ([i, w].every((x) => x.threatDetection) ? "threat detection before safe outputs" : `<span style="color:var(--amber)">threat detection off for ${[["intake", i], ["worker", w]].filter(([, x]) => !x.threatDetection).map(([k]) => k).join(", ")}</span>`),
   ]);
@@ -541,9 +581,11 @@ function renderNowbar() {
   const phrase = (p) => p.open ? `<a href="#" data-open="${esc(p.open)}">${esc(p.text)}</a>` : esc(p.text);
   const nowText = n.now.map(phrase).join('<span class="dot">·</span>');
   const att = n.attention;
+  const resolved = n.resolved ?? [];
+  const resolvedText = resolved.length ? `${resolved.length} earlier failure${resolved.length === 1 ? "" : "s"} resolved (${resolved.map(phrase).join(", ")})` : "";
   const attHtml = att.length
     ? `<div class="nb-att on"><span class="nb-k">Needs attention (${att.length})</span><ul>${att.slice(0, 2).map((a) => `<li>${phrase(a)}</li>`).join("")}${att.length > 2 ? `<li class="muted">+${att.length - 2} more: see the Errors signal and stations</li>` : ""}</ul></div>`
-    : `<div class="nb-att"><span class="nb-k">Needs attention</span><ul><li class="muted">Nothing. No failed runs, blocked issues or failing checks this cycle.</li></ul></div>`;
+    : `<div class="nb-att"><span class="nb-k">Needs attention</span><ul><li class="muted">${resolved.length ? `Nothing open · ${resolvedText}` : "Nothing. No failed runs, blocked issues or failing checks this cycle."}</li></ul></div>`;
   setHTML($("nowbar"), `<div class="nb-rows">
       <div class="nb-row"><span class="nb-k">Now</span><span class="nb-v" title="${esc(n.now.map((p) => p.text).join(" · "))}">${nowText}</span></div>
       <div class="nb-row"><span class="nb-k">Next</span><span class="nb-v muted">${esc(n.next ?? "Nothing pending in this cycle")}</span></div>
@@ -586,9 +628,16 @@ function renderLanes() {
       : `No worker runs in this cycle yet. Intake dispatches up to <b>${L.limit}</b> worker runs at once; each gets its own lane here, side by side on one time axis.`, "Workflow runs could not be loaded."));
     return;
   }
-  const start = Date.parse(L.axis.start);
-  const anyActive = L.lanes.some((l) => l.status !== "completed");
-  const end = Math.max(anyActive ? nowMs() : Date.parse(L.axis.end), start + 60000);
+  // Default view: the latest dispatch wave, padded by a minute, so a parallel
+  // burst stays readable inside a long cycle. "Whole cycle" spans from the cycle
+  // start (the reset), so the wait for assessment and intake is visible too.
+  const waves = L.waves ?? [];
+  const wave = laneView === "wave" && L.defaultWave != null ? waves[L.defaultWave] : null;
+  const shown = wave ? L.lanes.filter((l) => l.wave === wave.index) : L.lanes;
+  const anyActive = shown.some((l) => l.status !== "completed");
+  const cycleStart = state.cycle.start ? Math.min(Date.parse(state.cycle.start), Date.parse(L.axis.start)) : Date.parse(L.axis.start);
+  const start = wave ? Date.parse(wave.start) - 60000 : cycleStart;
+  const end = wave ? (wave.end ? Date.parse(wave.end) : nowMs()) + 60000 : Math.max(anyActive ? nowMs() : Date.parse(L.axis.end), start + 60000);
   const range = end - start;
   const stepMin = [1, 2, 5, 10, 15, 30, 60, 120, 240].find((m) => range / (m * 60000) <= 7) ?? 480;
   const ticks = [];
@@ -597,7 +646,7 @@ function renderLanes() {
   const pct = (iso) => Math.min(100, Math.max(0, ((Date.parse(iso) - start) / range) * 100));
   const tickPct = (stepMin * 60000 / range) * 100;
   const titles = new Map(state.items.items.map((i) => [i.number, i.title]));
-  const rows = L.lanes.map((l) => {
+  const rows = shown.map((l) => {
     const segs = l.segments.map((s) => {
       const left = pct(s.start), right = s.end ? pct(s.end) : 100;
       const width = Math.max(0.5, right - left);
@@ -613,22 +662,32 @@ function renderLanes() {
     const title = l.issue ? titles.get(l.issue) : null;
     const statusTone = l.status !== "completed" ? "blue" : l.conclusion !== "success" ? "red" : l.outcomeState === "noop" ? "muted" : l.outcomeState === "warning" ? "amber" : "green";
     const measured = l.usage?.state === "measured" || l.usage?.state === "partial";
-    const usage = measured ? `${aic(l.usage.aic)} AIC · ${compact((l.usage.tokens?.input ?? 0) + (l.usage.tokens?.output ?? 0) + (l.usage.tokens?.cacheRead ?? 0) + (l.usage.tokens?.cacheWrite ?? 0))} tokens`
+    const capNote = l.capPct != null ? ` · ${Math.round(l.capPct)}% of cap` : "";
+    const usage = measured ? `${aic(l.usage.aic)} AIC${capNote} · ${compact((l.usage.tokens?.input ?? 0) + (l.usage.tokens?.output ?? 0) + (l.usage.tokens?.cacheRead ?? 0) + (l.usage.tokens?.cacheWrite ?? 0))} tok`
       : l.usage?.state === "no-agent" ? "No tokens: agent did not run" : l.usage?.state === "running" ? "Model and usage after the run" : "Usage pending";
     const modelTag = l.model ? `<span class="mtag" title="${esc(`Model ${l.model}${l.effort ? `, reasoning effort ${l.effort}` : ""} (gh aw logs)`)}">${esc(l.model)}${l.effort ? ` · ${esc(l.effort)}` : ""}</span>` : "";
     const times = `${clock(l.startedAt ?? l.createdAt)} → ${l.status === "completed" ? clock(l.endedAt) : "running"}`;
     return `<div class="lane" role="button" tabindex="0" data-open="run:${l.runId}" aria-label="${esc(`Worker run ${l.runId} for issue ${l.issue ?? "unknown"}: ${l.statusText}`)}">
-      <div class="lane-label"><div class="clamp2" title="${esc(title ?? "")}"><b>${l.issue ? `#${l.issue}` : "Issue unknown"}</b> ${esc(title ?? "")}</div>
-        <div class="lane-meta"><span>Run ${l.runId}</span><span class="num">${times}</span></div></div>
+      <div class="lane-label"><div class="ellipsis lane-title" title="${esc(title ?? "")}"><b>${l.issue ? `#${l.issue}` : "Issue unknown"}</b> ${esc(title ?? "")}</div>
+        <div class="lane-meta"><span class="num">${times}</span></div>
+        <div class="lane-meta"><span class="ellipsis">Run ${l.runId}</span></div></div>
       <div class="track" style="--tick:${tickPct.toFixed(3)}%">${segs}</div>
       <div class="lane-status"><div class="ellipsis" style="color:var(--${statusTone})" title="${esc(l.statusText)}">${esc(l.statusText)}</div>
-        <div class="lane-meta">${modelTag}<span class="ellipsis" title="${esc(usage)}">${esc(usage)}</span></div>
+        ${modelTag ? `<div class="lane-meta">${modelTag}</div>` : ""}
+        <div class="lane-meta"><span class="ellipsis" title="${esc(`${usage}${l.cap ? ` (cap ${l.cap} AIC per run)` : ""}`)}">${esc(usage)}</span></div>
         ${l.andon ? `<div class="xs ellipsis" style="color:var(--red)" title="${esc(l.andon.text)}">Stopped: ${esc(l.andon.text)}</div>` : ""}</div>
     </div>`;
   }).join("");
   const axis = `<div class="axis"><div>Issue · run</div><div class="ticks">${ticks.filter((t) => { const p = ((t - start) / range) * 100; return p > 4 && p < 90; }).map((t) => `<span class="tick" style="left:${(((t - start) / range) * 100).toFixed(2)}%">${hm(new Date(t).toISOString())}</span>`).join("")}</div><div>Status</div></div>`;
   const legend = `<div class="legend"><span><i class="t-gray" style="border-style:dashed"></i>Waiting for runner</span>${["activation", "agent", "detection", "safe_outputs", "conclusion"].map((k) => `<span><i class="t-${JOB_TONE[k]}"></i>${JOB_LABEL[k]}</span>`).join("")}<span>✕ failed job · right edge marker = running</span></div>`;
-  setHTML($("lanes"), `<div class="lanes">${axis}${rows}</div>${legend}`);
+  const others = L.lanes.length - shown.length;
+  const waveText = wave
+    ? `Wave ${wave.index + 1} of ${waves.length}: ${wave.size} run${wave.size === 1 ? "" : "s"}${wave.dispatchedBy.length === 1 ? ` dispatched by intake run ${wave.dispatchedBy[0]}` : ""}, ${hm(wave.start)}–${wave.end ? hm(wave.end) : "now"}${others ? ` · ${others} more run${others === 1 ? "" : "s"} this cycle` : ""}`
+    : `${L.lanes.length} worker run${L.lanes.length === 1 ? "" : "s"} in ${waves.length} wave${waves.length === 1 ? "" : "s"} this cycle${state.cycle.start ? `, axis from the cycle start at ${hm(new Date(cycleStart).toISOString())}` : ""}`;
+  const toggle = waves.length
+    ? `<div class="seg-ctl" role="group" aria-label="Time axis">${[["wave", "Latest wave"], ["cycle", "Whole cycle"]].map(([v, label]) => `<button type="button" data-lanes="${v}" aria-pressed="${laneView === v}">${label}</button>`).join("")}</div>`
+    : "";
+  setHTML($("lanes"), `<div class="lanes-bar">${toggle}<span>${esc(waveText)}</span></div><div class="lanes">${axis}${rows}</div>${legend}`);
 }
 
 // ------------------------------------------------------------ stacks
@@ -677,9 +736,16 @@ function renderStacks() {
           ${sizeAndon(p) ? `<div class="xs" style="color:var(--amber)" title="The ${esc(state.config.workflows.sizeCheck)} check is advisory; it does not block merging">Andon: over ${p.budget} lines. Split into a stack (advisory)</div>` : ""}
         </div>`;
     }).join("");
-    return `<div class="stack">${head}<div class="root-chip">${esc(s.root ?? "main")}</div>${cards}</div>`;
+    return `<div class="stack">${head}<div class="root-chip">${esc(s.root ?? "main")}</div>${cards}</div>${ciTriggerLine(s)}`;
   }).join("");
   setHTML($("stacks"), html);
+}
+// The Stack CI trigger is plumbing: one line under the stack, never a lane.
+function ciTriggerLine(s) {
+  const t = s.ciTrigger;
+  if (!t || !s.stacked) return "";
+  const tone = t.failed ? "red" : t.status !== "completed" ? "blue" : "muted";
+  return `<div class="xs ci-trigger" style="color:var(--${tone})" title="${esc(`${state.config.workflows.stackCi}: pushes an empty commit so stacked parts after the first get CI`)}">CI plumbing: ${ext(t.url, "Stack CI trigger")} ${esc(t.text.charAt(0).toLowerCase() + t.text.slice(1))}${t.endAt ? ` · ${esc(hm(t.endAt))}` : ""}</div>`;
 }
 
 // ------------------------------------------------------------ items
@@ -849,7 +915,7 @@ async function loadRun(id) {
 const sec = (title, body, src) => `<div class="dsec"><h3>${esc(title)}${src ? `<span class="src">${src}</span>` : ""}</h3>${body}</div>`;
 const kv = (pairs) => `<dl class="kv">${pairs.filter(Boolean).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>`;
 
-function usageSection(u) {
+function usageSection(u, run = {}) {
   if (!u) return sec("Model, tokens and AI credits", `<div class="muted small">Not an agentic run.</div>`);
   if (u.state === "running") return sec("Model, tokens and AI credits", `<div class="muted small">Run in progress. gh aw logs reports model, tokens and AI credits after it completes.</div>`, "gh aw logs");
   if (u.state === "no-agent") return sec("Model, tokens and AI credits", `<div class="small"><b>No tokens.</b> ${esc(u.note ?? "The agent did not run.")} Nothing was spent on model calls; this is not reported as zero.</div>`, "gh aw logs");
@@ -862,6 +928,7 @@ function usageSection(u) {
     ["Reasoning effort", esc(u.effort ?? "—")],
     u.routing ? ["Routing", esc([u.routing.mode && `mode ${u.routing.mode}`, u.routing.objective && `objective ${u.routing.objective}`, u.routing.source && `via ${u.routing.source}`].filter(Boolean).join(" · ") || "—")] : null,
     ["AI credits", `<b class="num">${aic(u.aic)} AIC</b>${u.state === "partial" ? ' <span class="muted">(partial coverage)</span>' : ""}`],
+    run.cap ? ["Per-run cap", `<span class="num">${run.cap} AIC</span>${run.capPct != null ? ` <span class="muted">· used ${Math.round(run.capPct)}%</span>` : ""} <span class="muted">(max-ai-credits)</span>`] : null,
     ["Tokens", `<span class="num">${compact(total)}</span> <span class="muted">= input ${compact(t.input)} + output ${compact(t.output)} + cache read ${compact(t.cacheRead)} + cache write ${compact(t.cacheWrite)}</span>`],
     t.requests != null ? ["Model requests", `<span class="num">${t.requests}</span>`] : null,
   ])}${models ? `<table style="margin-top:8px"><thead><tr><th>Model</th><th class="r">Req.</th><th class="r">Input</th><th class="r">Output</th><th class="r">Cache</th><th class="r">AIC</th></tr></thead><tbody>${models}</tbody></table>` : ""}`, "gh aw logs");
@@ -945,19 +1012,21 @@ function drawerRunHtml(id) {
     ["Links", `${ext(run.url, "Open run on GitHub")} · <span class="mono xs">gh aw audit ${run.id}</span>`],
   ]));
   if (!r) return andon + overview + `<div class="skel">Loading jobs, steps and gh-aw data…</div>`;
-  return andon + overview + usageSection(run.usage) + detectionSection(run) + safeOutputsSection(run) + toolsSection(run) + timelineSection(run);
+  return andon + overview + usageSection(run.usage, run) + detectionSection(run) + safeOutputsSection(run) + toolsSection(run) + timelineSection(run);
 }
 
-const HOP = { finding: ["Finding", "teal"], intake: ["Intake", "gray"], issue: ["Issue", "amber"], worker: ["Worker", "blue"], pr: ["PR", "purple"] };
+const HOP = { finding: ["Finding", "teal"], intake: ["Intake", "gray"], issue: ["Issue", "amber"], worker: ["Worker", "blue"], pr: ["PR", "purple"], "ci-trigger": ["CI trigger", "gray"] };
 function trailModel(r) {
   if (r.model) return `<span class="mono">${esc(r.model)}</span>${r.effort ? ` · effort ${esc(r.effort)}` : ""}`;
   return { running: "model reported after the run", "no-agent": "agent did not run", unavailable: "gh aw logs unavailable" }[r.usageState] ?? "model pending (gh aw logs)";
 }
 function trailSpend(r, shared) {
-  if (r.aic != null) return `<b class="num">${aic(r.aic)}</b>${shared ? " <span class=\"muted\">shared</span>" : ""}<div class="xs muted num">${compact(r.tokens)} tok</div>`;
-  if (r.usageState === "no-agent") return '<span class="muted">no tokens</span>';
-  if (r.usageState === "running") return '<span class="muted">after run</span>';
-  return r.usageState ? '<span class="muted">pending</span>' : '<span class="muted">—</span>';
+  const cap = r.capPct != null ? `<div class="xs muted num" title="Per-run cap from the workflow's max-ai-credits">${Math.round(r.capPct)}% of ${r.cap} AIC cap</div>`
+    : r.cap ? `<div class="xs muted num">cap ${r.cap} AIC/run</div>` : "";
+  if (r.aic != null) return `<b class="num">${aic(r.aic)}</b>${shared ? " <span class=\"muted\">shared</span>" : ""}<div class="xs muted num">${compact(r.tokens)} tok</div>${cap}`;
+  if (r.usageState === "no-agent") return `<span class="muted">no tokens</span>${cap}`;
+  if (r.usageState === "running") return `<span class="muted">after run</span>${cap}`;
+  return r.usageState ? `<span class="muted">pending</span>${cap}` : '<span class="muted">—</span>';
 }
 function trailWhen(r, label) {
   if (!r.at) return '<span class="muted">—</span>';
@@ -995,6 +1064,10 @@ function trailRow(r, item) {
     record = `${ext(r.url, `#${r.number}`)} ${r.of > 1 ? `part ${r.position} of ${r.of}` : "single PR"}${r.finding ? `<div class="xs muted mono">${esc(r.finding)}</div>` : ""}<div class="xs num" style="color:var(--${r.overBudget ? "red" : "muted"})">${r.changed} / ${r.budget} changed lines${r.overBudget ? " (over budget)" : ""}</div>`;
     when = trailWhen(r, "opened");
     result = `${badge(life[0], life[1])}<div style="margin-top:3px;display:flex;gap:4px;flex-wrap:wrap">${ext(r.ci.url, checkBadge(r.ci.state, "CI"))}${ext(r.size.url, checkBadge(r.size.state, "Size"))}</div>`;
+  } else if (r.hop === "ci-trigger") {
+    // Plain Actions plumbing (no agent): spend stays "—", never zero.
+    record = `${ext(r.url, `Run ${r.runId}`)} <span class="muted">${esc(state.config.workflows.stackCi)}</span><div class="xs muted">${esc(r.text)}</div>`;
+    result = runBadge(r);
   }
   return `<tr><td>${step}</td><td>${record}</td><td class="r">${spend}</td><td>${when}</td><td>${result}</td></tr>`;
 }
@@ -1133,6 +1206,8 @@ async function refresh(force) {
 document.addEventListener("click", (e) => {
   const usageBtn = e.target.closest("[data-usage]");
   if (usageBtn) { usageView = usageBtn.dataset.usage; renderUsage(); return; }
+  const laneBtn = e.target.closest("[data-lanes]");
+  if (laneBtn) { laneView = laneBtn.dataset.lanes; renderLanes(); return; }
   if (e.target.closest("a[href]:not([href='#'])")) return;
   const el = e.target.closest("[data-open]");
   if (el) { e.preventDefault(); openDrawer(el.dataset.open, el); }
@@ -1158,7 +1233,7 @@ $("reset").addEventListener("click", () => {
 const RESET_POLL_MS = 3000, RESET_SLOW_MS = 45000;
 let resetFlow = { phase: "start" }, resetTimer = null;
 const resetFetch = (path, init = {}) => fetch(path, { ...init, cache: "no-store", headers: { "Content-Type": "application/json", "X-AW-Reset-Token": RESET_TOKEN, ...(init.headers ?? {}) } });
-const PLAN_LABELS = [["runs", "runs to cancel"], ["prs", "PRs to close"], ["branches", "branches to delete"], ["issues", "issues to close"], ["archived", "items to archive"], ["reports", "failure-report actions"]];
+const PLAN_LABELS = [["runs", "runs to cancel"], ["prs", "PRs to close"], ["branches", "branches to delete"], ["issues", "issues to close"], ["deletedIssues", "issues to delete", true], ["archived", "items to archive"], ["reports", "failure-report actions"], ["assessment", "assessment output to remove", true]];
 function renderResetDialog() {
   const f = resetFlow;
   const runLink = f.url ? ext(f.url, `dry run ${f.runId}`) : "the dry run";
@@ -1172,18 +1247,34 @@ function renderResetDialog() {
     html = `<p class="small">${badge(f.status === "in_progress" ? "Dry run running" : "Dry run queued", "blue", true)} ${runLink} · ${dur(Date.now() - f.startedAt)}</p>${slow ? `<p class="small" style="color:var(--amber)">Taking longer than usual (runner queue). Still checking every ${RESET_POLL_MS / 1000}s; open ${runLink} to follow it.</p>` : ""}`;
   } else if (f.phase === "ready") {
     const c = f.plan.counts;
+    // Rows marked optional (the assessment output) appear only when the plan includes them.
+    const cells = PLAN_LABELS.filter(([k, , optional]) => !optional || c[k] > 0);
     html = `<p class="small">${badge("Plan ready", "green")} from ${runLink} · nothing has changed yet</p>`
       + (f.plan.nothing ? `<p class="small"><b>Nothing to reset:</b> the demo is already in its starting state.</p>`
-        : `<div class="plan">${PLAN_LABELS.map(([k, label]) => `<div><div class="v">${c[k]}</div><div class="xs muted">${label}</div></div>`).join("")}</div>
+        : `<div class="plan">${cells.map(([k, label]) => `<div><div class="v">${c[k] ?? 0}</div><div class="xs muted">${label}</div></div>`).join("")}</div>
            <details><summary class="small">All ${f.plan.actions.length} planned actions</summary><ol class="plan-list">${f.plan.actions.map((a) => `<li>${esc(a.text)}</li>`).join("")}</ol></details>`)
       + `<p class="small">Afterwards: <b>${$("reset-restart").checked ? "restart intake (a new cycle starts)" : "no restart (the factory stays idle)"}</b></p>`;
+  } else if (f.phase === "applying") {
+    html = `<p class="small">${badge("Starting reset", "amber", true)} after reviewing ${runLink}</p>`;
+  } else if (f.phase === "applied") {
+    const w = resetWatch ?? {};
+    const done = w.status === "completed", ok = done && w.conclusion === "success";
+    const link = w.url ? ext(w.url, `reset run ${w.runId}`) : "the reset run (not found yet; see the Actions tab)";
+    const label = !done ? (w.status === "in_progress" ? "Reset running" : "Reset queued") : ok ? "Reset finished" : `Reset ${(w.conclusion ?? "ended").replace(/_/g, " ")}`;
+    html = `<p class="small">${badge(label, !done ? "amber" : ok ? "green" : "red", !done)} ${link} · ${dur((w.endedAt ?? Date.now()) - w.startedAt)}</p>`
+      + (!done ? `<p class="small">The board switches to the new cycle when this run finishes. You can close this dialog; the header keeps tracking the run.</p>`
+        : ok ? `<p class="small">Now showing ${state?.cycle.id ? `cycle <b>${esc(state.cycle.id)}</b>` : "the new cycle"}${w.restartIntake ? "; intake restarts it" : ""}. Earlier totals moved to <i>Earlier cycles</i>.</p>`
+          : `<p class="small" style="color:var(--red)">The reset did not finish. Open the run for the step that stopped; some items may already be archived.</p>`);
   } else if (f.phase === "failed") {
     html = `<p class="small" style="color:var(--red)"><b>Preview failed.</b> ${esc(f.error)}${f.url ? ` (${runLink})` : ""}</p>`;
   }
   setHTML($("reset-body"), html);
-  $("reset-preview").disabled = ["dispatching", "waiting", "applying"].includes(f.phase);
+  const locked = ["dispatching", "waiting", "applying", "applied"].includes(f.phase);
+  $("reset-preview").disabled = locked;
+  $("reset-restart").disabled = locked;
   $("reset-preview").textContent = f.phase === "ready" || f.phase === "failed" ? "Preview again" : "Preview reset (dry run)";
   $("reset-apply").disabled = f.phase !== "ready";
+  $("reset-cancel").textContent = f.phase === "applied" ? "Close" : "Cancel";
 }
 async function pollResetPreview() {
   clearTimeout(resetTimer);
@@ -1220,30 +1311,68 @@ $("reset-preview").addEventListener("click", async () => {
   }
 });
 $("reset-restart").addEventListener("change", renderResetDialog);
+// After confirm, track the applied reset run until it finishes (dialog and header),
+// then reload the board, which then shows the new cycle.
+const RESET_WATCH_MS = 4000;
+let resetWatchTimer = null;
+async function pollResetStatus() {
+  clearTimeout(resetWatchTimer);
+  const w = resetWatch;
+  if (!w || w.status === "completed") return;
+  try {
+    const res = await resetFetch(`api/reset/status/${w.runId}`);
+    if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+    const s = await res.json();
+    if (resetWatch !== w) return;
+    Object.assign(w, { status: s.status, conclusion: s.conclusion, url: s.url ?? w.url, error: null });
+    if (s.status === "completed") {
+      w.endedAt = Date.now();
+      resetMessage = s.conclusion === "success"
+        ? { text: `Reset run ${w.runId} finished. Showing the new cycle; earlier totals are under Earlier cycles.` }
+        : { error: true, text: `Reset run ${w.runId} ${s.conclusion.replace(/_/g, " ")}. Some items may already be archived; open the run for the step that stopped.` };
+      await refresh(true);
+    }
+  } catch (err) {
+    w.error = err.message;
+  }
+  renderHeader();
+  if ($("reset-dialog").open && resetFlow.phase === "applied") renderResetDialog();
+  if (w.status !== "completed") resetWatchTimer = setTimeout(pollResetStatus, RESET_WATCH_MS);
+}
 $("reset-apply").addEventListener("click", async () => {
   const f = resetFlow;
   if (f.phase !== "ready") return;
+  const restartIntake = $("reset-restart").checked;
   f.phase = "applying";
   renderResetDialog();
-  const btn = $("reset");
-  btn.disabled = true; btn.textContent = "Resetting…";
   try {
-    const res = await resetFetch("api/reset", { method: "POST", body: JSON.stringify({ action: "apply", confirm: "reset", previewRunId: f.runId, restartIntake: $("reset-restart").checked }) });
+    const res = await resetFetch("api/reset", { method: "POST", body: JSON.stringify({ action: "apply", confirm: "reset", previewRunId: f.runId, restartIntake }) });
     if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
     const applied = await res.json();
-    resetMessage = { text: `Reset dispatched${applied.runId ? ` (run ${applied.runId})` : ""} after reviewing dry run ${f.runId}. The current cycle's totals move to Earlier cycles once it finishes.` };
-    $("reset-dialog").close("applied");
+    resetMessage = { text: `Reset dispatched after reviewing dry run ${f.runId}.` };
+    if (applied.runId) {
+      resetWatch = { runId: applied.runId, url: applied.url, status: "queued", conclusion: null, startedAt: Date.now(), restartIntake };
+      f.phase = "applied";
+      renderResetDialog();
+      render();
+      pollResetStatus();
+    } else {
+      resetMessage = { text: `Reset dispatched after reviewing dry run ${f.runId}; its run is not listed yet. The header shows it once it appears.` };
+      $("reset-dialog").close("applied");
+      setTimeout(() => refresh(true), 5000);
+      render();
+    }
   } catch (err) {
     Object.assign(f, { phase: "failed", error: `Reset could not be started: ${err.message}` });
     renderResetDialog();
-  } finally {
-    btn.disabled = false; btn.textContent = "Reset demo…";
-    setTimeout(() => refresh(true), 5000);
-    render();
   }
 });
 $("reset-dialog").addEventListener("close", () => { clearTimeout(resetTimer); });
-setInterval(() => { if (state) { renderHeader(); renderLanes(); } }, TICK_MS);
+setInterval(() => {
+  if (!state) return;
+  renderHeader(); renderLanes();
+  if ($("reset-dialog").open && resetFlow.phase === "applied") renderResetDialog();
+}, TICK_MS);
 window.addEventListener("hashchange", () => {
   const target = decodeURIComponent(location.hash.slice(1));
   if (target && target !== drawer) openDrawer(target);

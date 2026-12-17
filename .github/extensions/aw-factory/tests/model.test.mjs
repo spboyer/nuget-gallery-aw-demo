@@ -3,12 +3,47 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fixture from "./fixtures/parallel-stack.mjs";
 import {
-    branchInfo, buildRunDetail, buildStacks, buildState, configFromFile, cycleFromLabels, deriveCycles, findingKey, findingLines, intakeOutcome,
-    kindOf, legacyFindingKey, lineageFromLogs, markerStatus, mergeConfig, panelState, parseFrontmatter, parseMarker, parseResetPlan,
-    peakConcurrency, policyOf, prChecks, rollupUsage, shapePr, slimLogsRecord, usageOf, workerIssueFromTitle, workerOutcome,
+    branchInfo, buildRunDetail, buildStacks, buildState, configFromFile, cycleFromLabels, deriveCycles, dispatchWaves, findingKey, findingLines, intakeOutcome,
+    kindOf, legacyFindingKey, lineageFromLogs, markerStatus, mergeConfig, panelState, parseCredits, parseFrontmatter, parseMarker, parseResetPlan,
+    peakConcurrency, policyOf, prChecks, rollupUsage, shapePr, slimLogsRecord, stackCiIssueFromTitle, usageOf, workerIssueFromTitle, workerOutcome,
 } from "../model.mjs";
 
 const fixtureState = () => buildState({ ...fixture.raw, fixture: fixture.label });
+
+test("configFromFile reads the shared .github/aw-factory.json shape and its canvas aliases", () => {
+    const config = configFromFile({
+        lineBudget: 300, maxParts: 3, wipLimit: 2,
+        scope: { allowedFiles: ["src/Lib/**", "Directory.Packages.props"] },
+        canvas: {
+            workflows: { ci: "Lib CI", prSize: "Size gate" },
+            labels: { item: "factory", cyclePrefix: "wave:" },
+            assessment: { fallbackDir: "docs/assessment" },
+        },
+    });
+    assert.deepEqual([config.lineBudget, config.maxParts, config.wipLimit], [300, 3, 2]);
+    assert.deepEqual(config.allowedFiles, ["src/Lib/**", "Directory.Packages.props"]);
+    assert.deepEqual(config.workflows.ci, ["Lib CI"]);
+    assert.equal(config.workflows.sizeCheck, "Size gate");
+    assert.equal(config.labels.demo, "factory");
+    assert.equal(config.labels.cyclePrefixes[0], "wave:");
+    assert.equal(config.assessment.committedPath, "docs/assessment");
+    assert.equal(cycleFromLabels(["wave:w3"], config.labels.cyclePrefixes), "w3");
+    assert.equal(mergeConfig().allowedFiles, null, "no scope declared, no path claim");
+});
+
+test("Stack CI trigger runs are CI plumbing tied to an issue, never a worker lane", () => {
+    const config = mergeConfig();
+    assert.equal(stackCiIssueFromTitle("AW Stack CI trigger (AW Worker #42)"), 42);
+    assert.equal(stackCiIssueFromTitle("AW Stack CI trigger (#7)"), 7);
+    assert.equal(stackCiIssueFromTitle("AW Demo: Stack CI trigger"), null);
+    assert.equal(kindOf({ workflowName: "AW Demo: Stack CI trigger", displayTitle: "AW Stack CI trigger (#7)" }, config), "stack-ci");
+    const state = fixtureState();
+    assert.equal(state.lanes.lanes.some((l) => l.runId === 210), false);
+    const [stack] = state.stacks.stacks;
+    assert.deepEqual([stack.ciTrigger.runId, stack.ciTrigger.failed], [210, false]);
+    const failed = buildState({ ...fixture.raw, runs: { ...fixture.raw.runs, value: fixture.raw.runs.value.map((r) => r.databaseId === 210 ? { ...r, conclusion: "failure" } : r) } });
+    assert.ok(failed.narrative.attention.some((a) => a.open === "run:210" && /Stack CI trigger for #21 failed/.test(a.text)));
+});
 
 test("parseMarker reads a valid v1 marker with a stack", () => {
     const body = 'Intro\n<!-- aw-factory {"v":1,"cycle":"c7","finding":"Project.0002@src/Status","issue":21,"stack":{"root":"main","position":2,"of":2,"base":"modernize/c7-i21-p1"}} -->\nFixes #21';
@@ -199,7 +234,77 @@ test("PR size is advisory, closed PRs end in their own stage, and a cancelled re
     const attention = state.narrative.attention.map((a) => a.text);
     assert.ok(attention.includes("#11 over the 400-line budget (advisory)"));
     assert.ok(attention.some((t) => /^Reset run 80 was cancelled/.test(t)));
-    assert.equal(state.overall, "attention", "needs-attention entries outrank delivered");
+    assert.equal(state.overall, "blocked", "needs-attention entries outrank delivered");
+});
+
+// A worker issue with an optional PR, for ledger, overall-state and wave tests.
+function cycleWith({ runs, prs = [], labels = ["aw:pr-opened"], now = "2026-01-05T01:00:00Z" }) {
+    const ok = (value) => ({ ok: true, at: now, value });
+    const jobs = Object.fromEntries(runs.map((r) => [r.databaseId, { ok: true, value: [] }]));
+    const annotations = Object.fromEntries(runs.filter((r) => r.conclusion === "failure").map((r) => [r.databaseId, [{ message: "Validation failed", level: "failure" }]]));
+    return buildState({
+        repo: "o/r", fetchedAt: now, jobs, annotations, runs: ok(runs), prs: ok(prs),
+        issues: ok([{ number: 34, title: "x", url: "u/34", state: "OPEN", body: "Finding: a@src/Lib", labels: [{ name: "aw-demo" }, { name: "aw-cycle:c7" }, ...labels.map((name) => ({ name }))], createdAt: "2026-01-05T00:00:30Z" }]),
+    });
+}
+const workerRun = (id, issue, startMin, endMin, conclusion) => ({
+    databaseId: id, number: id, workflowName: "AW Demo: Worker", displayTitle: `AW Worker #${issue}`, url: `r/${id}`,
+    status: endMin == null ? "in_progress" : "completed", conclusion: endMin == null ? null : conclusion,
+    createdAt: `2026-01-05T00:${String(startMin).padStart(2, "0")}:00Z`, updatedAt: `2026-01-05T00:${String(endMin ?? startMin).padStart(2, "0")}:00Z`,
+});
+const factoryPr = (number, issue, state, minute, ci = "SUCCESS") => ({
+    number, title: "x", body: `Fixes #${issue}`, url: `p/${number}`, state, isDraft: false, headRefName: `modernize/c7-i${issue}-p1`, baseRefName: "main",
+    additions: 10, deletions: 3, createdAt: `2026-01-05T00:${String(minute).padStart(2, "0")}:00Z`, mergedAt: state === "MERGED" ? "2026-01-05T00:59:00Z" : null,
+    labels: [{ name: "aw-demo" }, { name: "aw-cycle:c7" }], closingIssuesReferences: [{ number: issue }],
+    statusCheckRollup: ci ? [{ __typename: "CheckRun", name: "Build", workflowName: "Status library CI", status: ci === "RUNNING" ? "IN_PROGRESS" : "COMPLETED", conclusion: ci === "RUNNING" ? null : ci, startedAt: "2026-01-05T00:50:00Z", detailsUrl: "c" }] : [],
+});
+
+test("a failure that a later run fixed is resolved, not open: errors and needs-attention agree", () => {
+    const state = cycleWith({ runs: [workerRun(3, 34, 40, 45, "success"), workerRun(2, 34, 20, 25, "success"), workerRun(1, 34, 5, 10, "failure")], prs: [factoryPr(39, 34, "OPEN", 45)] });
+    const errors = state.signals.errors;
+    assert.deepEqual([errors.count, errors.failedRuns, errors.openFailedRuns], [0, 1, 0]);
+    assert.deepEqual(errors.resolved.map((r) => [r.runId, r.label, r.by.open]), [[1, "#34 → PR #39", "pr:39"]]);
+    assert.deepEqual(state.narrative.attention, []);
+    assert.deepEqual(state.narrative.resolved, [{ text: "#34 → PR #39", open: "pr:39" }]);
+    assert.equal(state.overall, "awaiting-review");
+
+    const retrying = cycleWith({ runs: [workerRun(2, 34, 20, null), workerRun(1, 34, 5, 10, "failure")], labels: ["aw:queued"] });
+    assert.deepEqual([retrying.signals.errors.count, retrying.signals.errors.retrying], [1, 1]);
+    assert.deepEqual(retrying.narrative.attention, [], "the running retry is shown under Now, not as a failure");
+
+    const open = cycleWith({ runs: [workerRun(1, 34, 5, 10, "failure")], labels: ["aw:queued"] });
+    assert.deepEqual(open.narrative.attention.map((a) => a.text), ["Worker run 1 for #34 failed"]);
+    assert.equal(open.overall, "blocked");
+});
+
+test("the overall state never claims delivery while work is open", () => {
+    const run = [workerRun(1, 34, 5, 10, "success")];
+    assert.equal(cycleWith({ runs: run, prs: [factoryPr(39, 34, "OPEN", 10, "RUNNING")] }).overall, "awaiting-ci");
+    assert.equal(cycleWith({ runs: run, prs: [factoryPr(39, 34, "OPEN", 10)] }).overall, "awaiting-review");
+    const merged = cycleWith({ runs: run, prs: [factoryPr(39, 34, "MERGED", 10)] });
+    assert.deepEqual([merged.overall, merged.overallNote], ["delivered", "1 merged, nothing open"]);
+    assert.equal(cycleWith({ runs: run, prs: [factoryPr(39, 34, "MERGED", 10), factoryPr(40, 34, "OPEN", 12)] }).overall, "awaiting-review");
+    assert.equal(cycleWith({ runs: run, prs: [factoryPr(39, 34, "CLOSED", 10)] }).overall, "idle");
+    assert.equal(cycleWith({ runs: [workerRun(1, 34, 5, null)] }).overall, "working");
+});
+
+test("dispatchWaves groups runs by dispatching intake, else by start time, and defaults to the parallel wave", () => {
+    const runs = [
+        { id: 1, createdAt: "2026-01-05T00:10:00Z", endedAt: "2026-01-05T00:14:00Z", status: "completed", dispatchedBy: 9 },
+        { id: 2, createdAt: "2026-01-05T00:10:06Z", endedAt: "2026-01-05T00:35:00Z", status: "completed", dispatchedBy: 9 },
+        { id: 3, createdAt: "2026-01-05T00:16:00Z", endedAt: "2026-01-05T00:17:00Z", status: "completed", dispatchedBy: 9 },
+        { id: 4, createdAt: "2026-01-05T00:30:00Z", endedAt: "2026-01-05T00:44:00Z", status: "completed", dispatchedBy: null },
+    ];
+    const { waves, defaultWave } = dispatchWaves(runs, "2026-01-05T01:00:00Z");
+    assert.deepEqual(waves.map((w) => w.runIds), [[1, 2, 3], [4]], "same intake joins after a gap; a manual rerun overlapping run 2 does not");
+    assert.deepEqual([waves[0].start, waves[0].end], ["2026-01-05T00:10:00Z", "2026-01-05T00:35:00.000Z"]);
+    assert.equal(defaultWave, 0, "the latest parallel wave, not the later single rerun");
+    const unknown = dispatchWaves(runs.map((r) => ({ ...r, dispatchedBy: null })), "2026-01-05T01:00:00Z");
+    assert.deepEqual(unknown.waves.map((w) => w.runIds), [[1, 2], [3], [4]], "without lineage, start times within 2 minutes");
+    const live = dispatchWaves([...runs, { id: 5, createdAt: "2026-01-05T00:50:00Z", endedAt: null, status: "in_progress" }], "2026-01-05T01:00:00Z");
+    assert.equal(live.defaultWave, 2, "a running wave wins");
+    assert.equal(live.waves[2].end, null);
+    assert.deepEqual(dispatchWaves([], "2026-01-05T01:00:00Z"), { waves: [], defaultWave: null });
 });
 
 test("usageOf shows no tokens, not zero, when the agent never ran", () => {
@@ -362,14 +467,15 @@ test("fixture: the stack chains main -> PR 24 -> PR 25 with budget and CI per PR
 test("fixture: usage rolls up the current cycle only, per opened PR and only per merged PR once one merges", () => {
     const state = fixtureState();
     const total = state.usage.total;
-    assert.equal(Number(total.aic.toFixed(2)), 79.65);
-    assert.deepEqual([total.measured, total.pending, total.noAgent, total.runs], [4, 1, 1, 6]);
-    assert.equal(Number(state.signals.aicPerOpenedPr.toFixed(3)), Number((79.65 / 2).toFixed(3)));
+    assert.equal(Number(total.aic.toFixed(2)), 73.25);
+    assert.deepEqual([total.measured, total.pending, total.noAgent, total.runs], [3, 1, 1, 5]);
+    assert.equal(Number(state.signals.aicPerOpenedPr.toFixed(3)), Number((73.25 / 2).toFixed(3)));
     assert.equal(state.signals.aicPerMergedPr, null, "nothing merged, so no per-merged-PR figure");
     const merged = buildState({ ...fixture.raw, prs: { ...fixture.raw.prs, value: fixture.raw.prs.value.map((p) => p.number === 24 ? { ...p, state: "MERGED", mergedAt: p.updatedAt } : p) } });
-    assert.equal(Number(merged.signals.aicPerMergedPr.toFixed(2)), 79.65);
+    assert.equal(Number(merged.signals.aicPerMergedPr.toFixed(2)), 73.25);
     assert.equal(state.usage.panel.status, "partial");
-    assert.deepEqual(state.usage.byStage.map((r) => r.key), ["assessment", "intake", "worker"]);
+    assert.deepEqual(state.usage.byStage.map((r) => r.key), ["intake", "worker"], "the plain Actions assessment calls no model in CI");
+    assert.equal(state.runs[202].usage, null, "no usage at all, rather than 'no tokens'");
     assert.equal(state.runs[209].usage.state, "no-agent");
     assert.equal(state.runs[209].outcome.state, "skipped");
     assert.equal(state.runs[205].dispatchedBy, 203);
@@ -401,10 +507,12 @@ test("fixture: assessment comes from the labeled artifact with severity counts",
     assert.equal(panel.status, "ok");
 });
 
-test("fixture: the item evidence trail runs finding -> intake -> issue -> worker -> PRs with the item's own totals", () => {
+test("fixture: the item evidence trail runs finding -> intake -> issue -> worker -> PRs -> CI trigger with the item's own totals", () => {
     const item = fixtureState().items.items.find((i) => i.number === 21);
-    assert.deepEqual(item.evidence.map((r) => r.hop), ["finding", "finding", "intake", "issue", "worker", "pr", "pr"]);
-    const [finding, , intake, , worker, part1, part2] = item.evidence;
+    assert.deepEqual(item.evidence.map((r) => r.hop), ["finding", "finding", "intake", "issue", "worker", "pr", "pr", "ci-trigger"]);
+    const [finding, , intake, , worker, part1, part2, trigger] = item.evidence;
+    assert.deepEqual([trigger.runId, trigger.conclusion, trigger.failed], [210, "success", false]);
+    assert.equal(trigger.aic, undefined, "plain Actions plumbing carries no spend");
     assert.deepEqual([finding.severity, finding.ruleId, finding.file], ["Mandatory", "Project.0002", "src/Status/Status.csproj"]);
     assert.match(finding.url, /assessment\.md$/, "findings link to the report, not the run");
     assert.deepEqual([intake.runId, intake.sharedBy, intake.model], [203, 3, "claude-haiku-5.5"]);
@@ -435,13 +543,32 @@ test("fixture: policy comes from the workflow sources, with observed models from
     assert.equal(policy.status, "ok");
     assert.deepEqual([policy.intake.model, policy.intake.maxIssues, policy.intake.maxDispatch, policy.intake.timeoutMinutes], ["router/economy", 3, 3, 15]);
     assert.deepEqual([policy.worker.model, policy.worker.observedModels, policy.worker.maxPrs, policy.worker.timeoutMinutes, policy.worker.fallbackAsIssue], [null, ["claude-sonnet-5.5"], 1, 30, false]);
-    assert.deepEqual([policy.lineBudget, policy.wipLimit, policy.retries, policy.aicCaps], [400, 3, null, []]);
+    assert.deepEqual([policy.lineBudget, policy.wipLimit, policy.retries], [400, 3, null]);
+    assert.deepEqual([policy.intake.maxAiCredits.value, policy.intake.maxDailyAiCredits.value, policy.worker.maxAiCredits.value, policy.worker.maxDailyAiCredits], [10, 100, 60, null]);
     assert.equal(policy.worker.threatDetection, true);
     assert.equal(policyOf({ ok: false, at: "t", error: "gh: 502" }, mergeConfig(), []).status, "unavailable");
-    const capped = policyOf({ ok: true, at: "t", value: { worker: { path: "w.md", text: "---\nsafe-outputs:\n  threat-detection: false\nmax-aic: 20\n---" } } }, mergeConfig(), []);
+    const capped = policyOf({ ok: true, at: "t", value: { worker: { path: "w.md", text: "---\nsafe-outputs:\n  threat-detection: false\nmax-ai-credits: -1\n---" } } }, mergeConfig(), []);
     assert.equal(capped.status, "partial", "intake source missing");
-    assert.deepEqual(capped.aicCaps, [{ key: "max-aic", value: 20 }]);
+    assert.deepEqual(capped.worker.maxAiCredits, { value: null, disabled: true, raw: "-1" });
     assert.equal(capped.worker.threatDetection, false);
+});
+
+test("parseCredits reads gh-aw AIC caps; runs show the share of their cap they used", () => {
+    assert.deepEqual(parseCredits(60), { value: 60, disabled: false, raw: "60" });
+    assert.equal(parseCredits("500K").value, 500_000);
+    assert.equal(parseCredits("2m").value, 2_000_000);
+    assert.equal(parseCredits("-1").disabled, true);
+    assert.equal(parseCredits("lots").invalid, true);
+    assert.equal(parseCredits(undefined), null);
+    const state = fixtureState();
+    const lane = state.lanes.lanes.find((l) => l.runId === 204);
+    assert.equal(lane.cap, 60);
+    assert.equal(lane.capPct, (lane.usage.aic / 60) * 100);
+    assert.equal(state.lanes.lanes.find((l) => l.runId === 205).capPct, null, "no percentage while the run has no measurement");
+    const trail = state.items.items.find((i) => i.number === 21).evidence;
+    assert.equal(trail.find((r) => r.hop === "intake").cap, 10);
+    assert.equal(trail.find((r) => r.hop === "worker").cap, 60);
+    assert.equal(buildRunDetail(fixture.raw, 204, null).cap, 60);
 });
 
 test("parseResetPlan counts the dry run's timestamped plan lines and ignores the echoed script", () => {
@@ -455,10 +582,13 @@ test("parseResetPlan counts the dry run's timestamped plan lines and ignores the
         "2026-12-17T02:32:40.5Z [dry run] Close issue #28",
         "2026-12-17T02:32:40.6Z [dry run] Relabel issue #28: remove aw-demo, aw:pr-opened; add aw-demo-archived",
         "2026-12-17T02:32:40.7Z [dry run] Close workflow failure report #12",
+        "2026-12-17T02:32:40.8Z [dry run] Cancel AW Demo: Assessment run 7 (queued)",
+        "2026-12-17T02:32:40.9Z [dry run] Delete assessment output: artifact modernization-assessment 55 (run 7)",
+        "2026-12-17T02:32:41.0Z [dry run] Delete issue #29",
     ].join("\n");
     const plan = parseResetPlan(log);
-    assert.equal(plan.actions.length, 7);
-    assert.deepEqual(plan.counts, { runs: 1, prs: 1, branches: 1, issues: 1, archived: 2, reports: 1, restart: 0, other: 0 });
+    assert.equal(plan.actions.length, 10);
+    assert.deepEqual(plan.counts, { runs: 2, prs: 1, branches: 1, issues: 1, deletedIssues: 1, archived: 2, reports: 1, assessment: 1, restart: 0, other: 0 });
     assert.equal(parseResetPlan("2026-12-17T02:32:41Z Cleaning up orphan processes").nothing, true);
 });
 

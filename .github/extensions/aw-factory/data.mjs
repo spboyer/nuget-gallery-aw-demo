@@ -354,14 +354,31 @@ class RepoCollector {
         }
         if (!file) throw new Error(`artifact ${config.assessment.artifact} has no assessment.json`);
         const json = await readJsonFile(file);
-        const deps = await readJsonFile(join(file, "..", "dependencies-health.json"));
+        // The artifact carries the report files; the package count lives next to the committed copy.
+        let deps = await readJsonFile(join(file, "..", "dependencies-health.json"));
+        const base = config.assessment.committedPath.replace(/\/+$/, "");
+        if (!deps) {
+            try {
+                deps = JSON.parse(await ghText(["api", "-H", "Accept: application/vnd.github.raw+json", `repos/${this.repo}/contents/${base}/dependencies-health.json`]));
+            } catch (error) {
+                if (!isNotFound(error)) console.error(`aw-factory: dependencies-health.json: ${error.message}`);
+            }
+        }
+        // The workflow publishes the committed tool output, so its files are browsable there.
+        const blob = (p) => `https://github.com/${this.repo}/blob/HEAD/${base}/${p}`;
         return {
             source: "artifact",
             sourceLabel: `Artifact "${config.assessment.artifact}" from ${config.workflows.assessment} run ${run.databaseId}`,
             runId: run.databaseId,
             json,
             packages: deps?.packageGovernance ? { total: deps.packageGovernance.totalDistinctPackages ?? null } : null,
-            links: [{ kind: "run", label: "Assessment run and artifact", url: run.url }],
+            links: [
+                { kind: "run", label: "Assessment run and artifact", url: run.url },
+                { kind: "report", label: "Assessment report (committed copy)", url: blob("assessment.md") },
+                { kind: "graph", label: "Project graph", url: blob("assessment/project-graph.md") },
+                { kind: "packages", label: "Package details", url: blob("assessment/nuget/aggregate-packages.md") },
+                { kind: "csv", label: "Findings CSV", url: blob("assessment.csv") },
+            ],
             notes: [],
         };
     }
@@ -409,7 +426,9 @@ class RepoCollector {
     }
 
     maybeCollectUsage(runs, workflows, config) {
-        const agentic = runs.filter((r) => AGENTIC_KINDS.includes(kindOf(r, config)));
+        // Only gh-aw (.lock.yml) workflows have gh aw logs records; a plain Actions assessment has none.
+        const ghAw = new Set((workflows ?? []).filter((w) => /\.lock\.ya?ml$/.test(w.path)).map((w) => w.name));
+        const agentic = runs.filter((r) => AGENTIC_KINDS.includes(kindOf(r, config)) && ghAw.has(r.workflowName));
         const missing = agentic.filter((r) => r.status === "completed" && !this.usage.records[r.databaseId]
             && (this.usage.attempted[r.databaseId] ?? 0) < USAGE_MAX_ATTEMPTS);
         if (!missing.length || this.usagePromise || Date.now() - this.lastUsageAttempt < USAGE_RETRY_MS) return;
@@ -487,9 +506,10 @@ class RepoCollector {
         }
     }
 
-    warmAudits(runs, config) {
+    warmAudits(runs, config, workflows) {
         const start = deriveCycles(runs, config).at(-1).start;
-        runs.filter((r) => AGENTIC_KINDS.includes(kindOf(r, config)) && r.status === "completed" && (!start || r.createdAt >= start))
+        const ghAw = new Set((workflows ?? []).filter((w) => /\.lock\.ya?ml$/.test(w.path)).map((w) => w.name));
+        runs.filter((r) => AGENTIC_KINDS.includes(kindOf(r, config)) && ghAw.has(r.workflowName) && r.status === "completed" && (!start || r.createdAt >= start))
             .slice(0, AUDIT_WARM_LIMIT)
             .forEach((r) => { if (!this.audits.has(r.databaseId)) this.requestAudit(r); });
     }
@@ -524,7 +544,7 @@ class RepoCollector {
         if (assessment.ok && assessment.value) assessment.value.tool = tool;
         if (runs.ok && workflows.ok) {
             this.maybeCollectUsage(runList, workflows.value, config);
-            if (!this.usagePromise) this.warmAudits(runList, config);
+            if (!this.usagePromise) this.warmAudits(runList, config, workflows.value);
         }
         return {
             repo: this.repo,
@@ -567,7 +587,9 @@ class RepoCollector {
         await this.ensureJobs([run], false);
         const hit = this.jobs.get(run.databaseId);
         await this.ensureAnnotations((hit?.value ?? []).filter((j) => j.conclusion === "failure" || j.conclusion === "timed_out"));
-        const audit = AGENTIC_KINDS.includes(kindOf(run, raw.config)) ? this.requestAudit(run) : null;
+        const workflows = await this.workflows(false);
+        const ghAw = workflows.ok && workflows.value.some((w) => w.name === run.workflowName && /\.lock\.ya?ml$/.test(w.path));
+        const audit = AGENTIC_KINDS.includes(kindOf(run, raw.config)) && ghAw ? this.requestAudit(run) : null;
         return buildRunDetail(this.snapshot(raw), run.databaseId, audit && { ...audit });
     }
 
@@ -602,23 +624,36 @@ class RepoCollector {
         return null;
     }
 
-    // Status of a dry-run reset and, once it completes, the plan it logged.
-    async resetPreview(runId) {
+    // A run of the reset workflow, shaped for the dialog. Rejects other workflows' runs.
+    async resetRun(runId) {
         const config = (await this.repoConfig()).value;
         const run = await ghJson(["api", `repos/${this.repo}/actions/runs/${runId}`]);
         if (run?.path && !run.path.endsWith(`/${config.resetWorkflowFile}`)) throw new Error(`Run ${runId} is not a ${config.workflows.reset} run`);
-        const shaped = {
+        return {
             runId: run.id, url: run.html_url, title: run.display_title, status: run.status, conclusion: run.conclusion,
             dryRun: isDryRun({ displayTitle: run.display_title }), createdAt: run.created_at, updatedAt: run.updated_at,
         };
-        if (run.status !== "completed") return { ...shaped, plan: null };
-        if (run.conclusion !== "success") return { ...shaped, plan: null, error: `The dry run ${run.conclusion}` };
-        const cached = this.resetPlans.get(run.id);
+    }
+
+    // Status of an applied reset. Once it completes, the next state read starts
+    // fresh so the new cycle shows without waiting for the cache to expire.
+    async resetStatus(runId) {
+        const shaped = await this.resetRun(runId);
+        if (shaped.status === "completed") this.core = null;
+        return shaped;
+    }
+
+    // Status of a dry-run reset and, once it completes, the plan it logged.
+    async resetPreview(runId) {
+        const shaped = await this.resetRun(runId);
+        if (shaped.status !== "completed") return { ...shaped, plan: null };
+        if (shaped.conclusion !== "success") return { ...shaped, plan: null, error: `The dry run ${shaped.conclusion}` };
+        const cached = this.resetPlans.get(shaped.runId);
         if (cached) return { ...shaped, plan: cached };
-        const jobs = await ghJson(["api", `repos/${this.repo}/actions/runs/${run.id}/jobs`]);
+        const jobs = await ghJson(["api", `repos/${this.repo}/actions/runs/${shaped.runId}/jobs`]);
         const logs = await Promise.all((jobs?.jobs ?? []).map((j) => ghText(["api", `repos/${this.repo}/actions/jobs/${j.id}/logs`])));
         const plan = parseResetPlan(logs.join("\n"));
-        this.resetPlans.set(run.id, plan);
+        this.resetPlans.set(shaped.runId, plan);
         return { ...shaped, plan };
     }
 }

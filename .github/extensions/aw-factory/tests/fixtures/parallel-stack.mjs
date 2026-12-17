@@ -22,6 +22,8 @@ run-name: "AW Intake (\${{ inputs.cycle }})"
 engine: copilot
 model: router/economy
 timeout-minutes: 15
+max-ai-credits: 10
+max-daily-ai-credits: 100
 steps:
   - name: List existing finding keys
     run: |
@@ -44,6 +46,7 @@ engine:
   concurrency:
     group: "gh-aw-copilot-aw-worker-\${{ inputs.issue_number }}"
 timeout-minutes: 30 # agent and validation
+max-ai-credits: 60
 safe-outputs:
   create-pull-request:
     max: 1
@@ -150,11 +153,12 @@ const runs = [
     run(209, "AW Demo: Intake", "AW Intake (c8)", 30, 32, "success"),
     run(208, "Status library CI", "Status library CI", 27, null, null),
     run(207, "Status library CI", "Status library CI", 25, 29, "success"),
+    run(210, "AW Demo: Stack CI trigger", "AW Stack CI trigger (AW Worker #21)", 24.6, 25.1, "success"),
     run(206, "AW Demo: Worker", "AW Worker #23", 9.3, 19, "failure"),
     run(205, "AW Demo: Worker", "AW Worker #22", 9.25, null, null),
     run(204, "AW Demo: Worker", "AW Worker #21", 9.2, 24.5, "success"),
     run(203, "AW Demo: Intake", "AW Intake (c8)", 3, 9, "success"),
-    run(202, "AW Demo: Assessment", "AW Demo: Assessment", -4.5, 2, "success"),
+    run(202, "AW Demo: Assessment", "AW Assessment (c8)", -4.5, 2, "success"),
     run(201, "AW Demo: Reset", "AW Demo: Reset (apply + restart)", -5, -4.6, "success"),
     run(150, "AW Demo: Reset", "AW Demo: Reset (dry run)", -20, -19.5, "success"),
     run(104, "AW Demo: Worker", "AW Demo: Worker", -80, -73, "success"),
@@ -169,7 +173,8 @@ const jobs = {
     205: agenticJobs(205, [["activation", 11.5, 12, "success"], ["agent", 12.2, 25, "success"], ["detection", 25.3, null, null, "Execute threat detection with AWF"]]),
     204: agenticJobs(204, [["activation", 9.5, 9.9, "success"], ["agent", 10.1, 21, "success"], ["detection", 21.2, 22.5, "success"], ["safe_outputs", 22.7, 23.6, "success"], ["conclusion", 23.8, 24.4, "success"]]),
     203: agenticJobs(203, [["activation", 3.3, 3.7, "success"], ["agent", 3.9, 7.4, "success"], ["detection", 7.5, 8.2, "success"], ["safe_outputs", 8.3, 8.8, "success"]]),
-    202: agenticJobs(202, [["activation", -4.3, -4, "success"], ["agent", -3.8, 0.8, "success"], ["detection", 0.9, 1.5, "success"], ["safe_outputs", 1.6, 1.9, "success"]]),
+    // Plain Actions: publishes the committed Copilot modernization output, no model in CI.
+    202: agenticJobs(202, [["Publish modernization assessment", -4.3, 1.9, "success"]]),
 };
 jobs[206][2] = { ...jobs[206][2], status: "completed", conclusion: "skipped" };
 
@@ -200,7 +205,6 @@ const records = {
         { type: "dispatch_workflow", status: "success", number: null, url: null, fallback: false, runId: 205 },
         { type: "dispatch_workflow", status: "success", number: null, url: null, fallback: false, runId: 206 },
     ]),
-    202: record(202, "AW Demo: Assessment", "claude-sonnet-5.5", "medium", 6.4, [4200, 8800, 410000, 30500, 12], []),
     104: record(104, "AW Demo: Worker", "claude-sonnet-5.5", "high", 43.7, [3348, 10997, 1616853, 68797, 29], [
         { type: "create_pull_request", status: "success", number: 8, url: `https://github.com/${REPO}/issues/8`, fallback: true },
         { type: "add_labels", status: "success", number: 4, url: null, fallback: false },
@@ -273,7 +277,7 @@ export default {
             tool: { name: "GitHub Copilot modernization", plugin: "upgrade-agent", version: "1.1.946", versionSource: "aw-demo/assessment/README.md" },
         }),
         configSource: { found: false, path: ".github/aw-factory.json", url: null, error: null },
-        workflowNames: ["AW Demo: Assessment", "AW Demo: Intake", "AW Demo: Worker", "AW Demo: Reset", "Status library CI", "PR size"],
+        workflowNames: ["AW Demo: Assessment", "AW Demo: Intake", "AW Demo: Worker", "AW Demo: Reset", "AW Demo: Stack CI trigger", "Status library CI", "PR size"],
         policy: ok({
             intake: { path: ".github/workflows/aw-intake.md", url: blob(".github/workflows/aw-intake.md"), text: INTAKE_SOURCE },
             worker: { path: ".github/workflows/aw-worker.md", url: blob(".github/workflows/aw-worker.md"), text: WORKER_SOURCE },

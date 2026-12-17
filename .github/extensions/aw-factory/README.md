@@ -17,17 +17,17 @@ It runs in two places from the same code:
 
 | Area | Contents | Source |
 |---|---|---|
-| Header | Repository, current cycle, collection time, overall status, and whether `.github/aw-factory.json` or the defaults are in use (with a link to the adoption steps). Golden signals: lead time (median, issue created to PR opened), throughput (PRs this cycle), errors (distinct incidents), queue depth, workers busy of the WIP limit, and AI credits this cycle with tokens, AIC per opened PR and, once a PR merges, AIC per merged PR | All of the below |
-| Policy and limits | How the work is done, without clicking: intake and worker engine, model routing and models seen, timeout, issues/PRs per run, WIP limit, line budget, threat detection, retries and AIC caps. A setting that isn't in the workflow frontmatter says so | Intake and worker workflow `.md` sources, gh-aw run data |
-| Now / next / needs attention | One line on what is running, what happens next, and what needs a person (blocked issues, failed runs, failing CI, PRs over budget, CI awaiting approval, an interrupted reset). Every phrase opens its drawer | The shaped state below |
+| Header | Repository, current cycle, collection time, overall status, and whether `.github/aw-factory.json` or the defaults are in use (linking to [`aw-demo/ADOPT.md`](../../../aw-demo/ADOPT.md)). The overall status is one of *Working*, *Awaiting CI*, *Awaiting review*, *Blocked*, *Delivered* (at least one PR merged and nothing open), *Idle*, *Resetting* or *Data unavailable*. Golden signals: lead time (median, issue created to PR opened), throughput (PRs this cycle), errors (open incidents, with failed runs that a later run fixed counted as *resolved* and linked), queue depth, workers busy of the WIP limit, and AI credits this cycle with tokens, AIC per opened PR and, once a PR merges, AIC per merged PR | All of the below |
+| Policy and limits | How the work is done, without clicking: intake and worker engine, model routing and models seen, timeout, issues/PRs per run, WIP limit, line budget, parts per stack, the paths workers may edit, threat detection, retries, and the gh-aw AIC caps (`max-ai-credits`, `max-daily-ai-credits`) with the spend bound they imply per intake run. A setting that isn't in the workflow frontmatter says so | Intake and worker workflow `.md` sources, `.github/aw-factory.json`, gh-aw run data |
+| Now / next / needs attention | One line on what is running, what happens next, and what needs a person (blocked issues, unresolved failed runs, failing CI, PRs over budget, CI awaiting approval, a failed Stack CI trigger, an interrupted reset). A failure that a later run fixed is listed as resolved, not as needing attention. Every phrase opens its drawer | The shaped state below |
 | Station flow | Assessment, Intake, Queue, Worker (agent, threat detection, safe outputs), PR, CI, Review. Each shows work in progress, active and waiting time, and an andon with the GitHub annotation text when a run stops | Actions runs, jobs and check-run annotations; labels; PR checks |
-| Parallel workers | One lane per worker run on a shared time axis: waiting for a runner, then each job, with exact start and end times, the model and the run's AIC. Overlapping lanes are the parallelism; the header shows the peak. A finished lane says what the run did: *Opened PR #31*, *No safe outputs; PR #31 was already open* (an idempotent rerun), or *No PR; relabeled and commented on #34* | Actions jobs API, gh-aw safe outputs |
-| Pull requests and stacks | `main` then part 1, part 2… for each issue, with the merge order, changed lines against the line budget, and CI and size-check status on every PR. Over-budget PRs get an advisory andon on the card; the size check never blocks merging | `gh pr list` status checks |
+| Parallel workers | One lane per worker run on a shared time axis: waiting for a runner, then each job, with exact start and end times, the model, the run's AIC and its share of the per-run AIC cap. Overlapping lanes are the parallelism; the header shows the peak. The axis defaults to the **latest wave** (runs one intake run dispatched, or that started within two minutes of each other), padded by a minute, so a parallel burst stays readable; **Whole cycle** shows every worker run from the cycle's start. A finished lane says what the run did: *Opened PR #31*, *No safe outputs; PR #31 was already open* (an idempotent rerun), or *No PR; relabeled and commented on #34* | Actions jobs API, gh-aw safe outputs and lineage |
+| Pull requests and stacks | `main` then part 1, part 2… for each issue, with the merge order, changed lines against the line budget, and CI and size-check status on every PR. Over-budget PRs get an advisory andon on the card; the size check never blocks merging. A stack also shows its `AW Demo: Stack CI trigger` run as one line of CI plumbing (it pushes an empty commit so parts after the first get CI); it is never a worker lane | `gh pr list` status checks, Actions runs |
 | Work items and provenance | finding, intake run, issue, worker runs, PRs, CI for every item, with how each link was matched | Markers, gh-aw safe outputs, run names, branches |
 | Modernization assessment | Status of the `AW Demo: Assessment` run, projects, packages, APIs analyzed, findings by severity, findings table and report links. Each finding links to its issue | Assessment artifact, or the committed report (labeled) |
 | Tokens and AI credits | Current-cycle totals and a roll-up by stage, model and item | `gh aw logs --json` |
 | Earlier cycles | Runs, PRs, AI credits and tokens per earlier cycle, kept separate | Same as above |
-| Details drawer | Click any station, lane, PR, item or finding. Runs show the step timeline, model, reasoning effort, routing, input/output/cache tokens, AI credits, threat-detection job, verdict and model, safe outputs applied, tool calls, network firewall counts and links. Items show their totals (AIC and tokens from their worker runs, wall clock) and an evidence trail with one linked row per hop: each finding, the intake run, the issue, each worker run and each PR part | Actions jobs API, `gh aw logs`, `gh aw audit` |
+| Details drawer | Click any station, lane, PR, item or finding. Runs show the step timeline, model, reasoning effort, routing, input/output/cache tokens, AI credits, threat-detection job, verdict and model, safe outputs applied, tool calls, network firewall counts and links. Items show their totals (AIC and tokens from their worker runs, wall clock) and an evidence trail with one linked row per hop: each finding, the intake run, the issue, each worker run (with its share of the AIC cap), each PR part and each Stack CI trigger run | Actions jobs API, `gh aw logs`, `gh aw audit` |
 
 Deep links: append `#run:<id>`, `#item:<n>`, `#pr:<n>`, `#station:<id>` or
 `#finding:<key>` to the URL.
@@ -55,10 +55,17 @@ Deep links: append `#run:<id>`, `#item:<n>`, `#pr:<n>`, `#station:<id>` or
   failed. The `PR size` check is advisory.
 - **Reset is gated by a dry run.** **Reset demo…** first dispatches
   `AW Demo: Reset` with `dry_run=true`, shows that run's plan (runs to
-  cancel, PRs to close, branches to delete, issues to close, items to archive,
-  failure-report actions, restart choice) with a link to it, and enables
-  **Reset demo** only for a successful dry run from the last 30 minutes. The
-  server enforces the same gate.
+  cancel, PRs to close, branches to delete, issues to close or delete, items
+  to archive, failure-report actions, assessment output to remove, restart
+  choice) with a link to it, and enables **Reset demo** only for a successful
+  dry run from the last 30 minutes. The server enforces the same gate. After
+  confirmation the dialog and the header show the reset run's link and live
+  status (`GET /api/reset/status/<run id>`), and the board reloads into the new
+  cycle when the run completes.
+- **Plain Actions runs have no usage.** The assessment workflow publishes the
+  committed GitHub Copilot modernization output without calling a model in CI,
+  and the Stack CI trigger only pushes a commit, so neither shows tokens or
+  AIC. Usage is collected only for gh-aw (`.lock.yml`) workflows.
 
 ## Data contract
 
@@ -73,6 +80,9 @@ The canvas parses machine-readable fields, never prose. See
 - Worker runs are named `AW Worker #<issue>`; PR branches are
   `modernize/<cycle>-i<issue>-p<part>`. A PR's part number comes from the
   branch's `-p<part>` suffix, then the marker, then its base branch.
+- `AW Demo: Stack CI trigger` runs are named
+  `AW Stack CI trigger (AW Worker #<issue>)`, or `(#<issue>)` when dispatched
+  by hand; the canvas ties them to the issue's stack.
 
 Post-jobs stamp markers when the run that created an item finishes, so an
 item can briefly exist without one. Items without a valid marker still render,
@@ -101,24 +111,33 @@ How links are matched, in order:
 1. Open the canvas with `repo` set to `owner/repo`, or run
    `node preview.mjs --repo owner/repo`.
 2. If the repository uses different names or limits, add
-   `.github/aw-factory.json` on its default branch. Top-level keys are shared
-   with the factory workflows (the `PR size` check reads `lineBudget` there);
-   keys under `canvas` override them for the canvas only. Every key is
-   optional:
+   `.github/aw-factory.json` on its default branch (see
+   [`aw-demo/ADOPT.md`](../../../aw-demo/ADOPT.md) for the full adoption
+   checklist). Top-level keys are shared with the factory workflows (the
+   worker and the `PR size` check read `lineBudget` and `maxParts` there, and
+   `scope.allowedFiles` lists the paths workers may edit); keys under `canvas`
+   override them for the canvas only. The canvas also accepts the names used
+   in this repository's file: `labels.item` (for `demo`),
+   `labels.cyclePrefix`, `workflows.prSize` (for `sizeCheck`), a single
+   `workflows.ci` string and `assessment.fallbackDir` (for `committedPath`).
+   Every key is optional:
 
    ```json
    {
      "lineBudget": 400,
+     "maxParts": 4,
      "wipLimit": 3,
+     "scope": { "allowedFiles": ["src/MyLib/**", "tests/MyLib.Tests/**"] },
      "canvas": {
        "branchPrefix": "modernize/",
        "resetWorkflowFile": "aw-reset.yml",
-       "labels": { "demo": "aw-demo", "queued": "aw:queued", "prOpened": "aw:pr-opened", "blocked": "aw:blocked" },
+       "labels": { "demo": "aw-demo", "queued": "aw:queued", "prOpened": "aw:pr-opened", "blocked": "aw:blocked", "cyclePrefix": "aw-cycle:" },
        "workflows": {
          "assessment": "AW Demo: Assessment",
          "intake": "AW Demo: Intake",
          "worker": "AW Demo: Worker",
          "reset": "AW Demo: Reset",
+         "stackCi": "AW Demo: Stack CI trigger",
          "ci": ["Status library CI"],
          "sizeCheck": "PR size"
        },
@@ -140,9 +159,9 @@ How links are matched, in order:
    where the header's config indicator links.
 
 The assessment comes from the configured artifact (`modernization-assessment`)
-of the latest successful assessment run. Without one, the canvas reads
-`assessment.json` under `committedPath` and labels the source as the committed
-report.
+of the latest successful assessment run, with report links to the committed
+copy it publishes. Without one, the canvas reads `assessment.json` under
+`committedPath` and labels the source as the committed report.
 
 ## Standalone preview
 
@@ -201,7 +220,9 @@ node --test ".github/extensions/aw-factory/tests/*.test.mjs"
 
 The tests cover marker parsing and marker states, finding keys and lines,
 cycles, stacks (part order, merge order), check classification (approval,
-advisory size), worker and intake outcomes, usage states and the token
-roll-up, AIC per opened and merged PR, panel data states, policy from workflow
-frontmatter, the dry-run reset plan, gh-aw record slimming and lineage, and
-the full view state built from the fixture.
+advisory size), worker and intake outcomes, resolved versus open failures, the
+overall status, dispatch waves, AIC caps, the Stack CI trigger, configuration
+aliases, usage states and the token roll-up, AIC per opened and merged PR,
+panel data states, policy from workflow frontmatter, the dry-run reset plan,
+gh-aw record slimming and lineage, and the full view state built from the
+fixture.
