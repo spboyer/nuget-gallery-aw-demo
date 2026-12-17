@@ -1,186 +1,526 @@
-// Reads demo state from GitHub (the source of truth) through the gh CLI.
+// Collects raw factory data from GitHub (the source of truth) through the gh
+// CLI and gh-aw. Calls are coalesced and cached so the canvas respects rate
+// limits: list calls share one 15s window, finished runs' jobs, annotations,
+// gh-aw records and audits are cached per run ID (in memory and on disk), and
+// the slow gh-aw commands run in the background without blocking /api/state.
 import { execFile } from "node:child_process";
+import { mkdir, readFile, readdir, writeFile, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+    buildRunDetail, buildState, deriveCycles, isFactoryPr, kindOf, lineageFromLogs,
+    mergeConfig, slimAudit, slimLogsRecord,
+} from "./model.mjs";
 
 export const DEFAULT_REPO = "spboyer/nuget-gallery-aw-demo";
-const DEMO_LABEL = "aw-demo";
-const VALIDATION_CHECK = "Build and test NuGet.Services.Status";
-const AGENT_WORKFLOWS = ["AW Demo: Intake", "AW Demo: Worker"];
-const RESET_WORKFLOW = "AW Demo: Reset";
-export const RESET_WORKFLOW_FILE = "aw-reset.yml";
-const TRACKED_WORKFLOWS = [...AGENT_WORKFLOWS, "Status library CI", RESET_WORKFLOW];
+
+const CACHE_VERSION = 1;
+const CORE_TTL_MS = 15_000;
+const ACTIVE_JOBS_TTL_MS = 10_000;
+const SLOW_TTL_MS = 5 * 60_000;
+const WORKFLOWS_TTL_MS = 10 * 60_000;
+const USAGE_RETRY_MS = 45_000;
+const USAGE_MAX_ATTEMPTS = 2;
 const GH_TIMEOUT_MS = 30_000;
-const RUN_LIMIT = 40;
-const ACTIVITY_LIMIT = 20;
+const GH_AW_TIMEOUT_MS = 240_000;
+const MAX_GH_PROCESSES = 4;
+const RUN_LIMIT = 100;
+const JOB_FETCH_LIMIT = 30;
+const AUDIT_WARM_LIMIT = 8;
+const AGENTIC_KINDS = ["assessment", "intake", "worker"];
 
-function gh(args) {
-    return ghText(args).then((stdout) => JSON.parse(stdout || "[]"));
+// ---------------------------------------------------------------- gh process helpers
+
+let running = 0;
+const waiting = [];
+async function withSlot(fn) {
+    if (running >= MAX_GH_PROCESSES) await new Promise((resolve) => waiting.push(resolve));
+    running += 1;
+    try {
+        return await fn();
+    } finally {
+        running -= 1;
+        waiting.shift()?.();
+    }
 }
 
-function ghText(args) {
-    return new Promise((resolve, reject) => {
-        execFile("gh", args, { timeout: GH_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024, windowsHide: true },
-            (error, stdout, stderr) => {
-                if (error) {
-                    reject(new Error((stderr || error.message).trim().split("\n")[0]));
-                    return;
-                }
-                resolve(stdout);
-            });
-    });
+function ghText(args, { timeout = GH_TIMEOUT_MS, cwd } = {}) {
+    return withSlot(() => new Promise((resolve, reject) => {
+        execFile("gh", args, { timeout, cwd, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+            if (error) {
+                const message = (stderr || error.message || "").trim().split("\n").filter(Boolean).at(-1) ?? "gh failed";
+                reject(new Error(error.killed ? `timed out after ${Math.round(timeout / 1000)}s` : message));
+                return;
+            }
+            resolve(stdout);
+        });
+    }));
 }
 
-// The only write the canvas performs: dispatch the reset workflow, which does
-// the actual work on GitHub and records every change in its run summary.
-export async function dispatchReset(repo, { restartIntake }) {
-    await ghText(["workflow", "run", RESET_WORKFLOW_FILE, "-R", repo, "--ref", "main",
-        "-f", "dry_run=false", "-f", `restart_intake=${restartIntake ? "true" : "false"}`]);
+async function ghJson(args, options) {
+    const text = await ghText(args, options);
+    return JSON.parse(text || "null");
 }
 
 async function attempt(label, fn) {
+    const at = new Date().toISOString();
     try {
-        return { ok: true, value: await fn() };
+        return { ok: true, at, value: await fn() };
     } catch (error) {
-        return { ok: false, error: `${label}: ${error.message}` };
+        return { ok: false, at, error: `${label}: ${error.message}` };
     }
 }
 
-function linkedIssueNumbers(body) {
-    const numbers = new Set();
-    for (const match of (body ?? "").matchAll(/\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\s+#(\d+)/gi)) {
-        numbers.add(Number(match[1]));
+const isNotFound = (error) => /404|Not Found/i.test(error?.message ?? "");
+
+async function findFile(dir, name, depth = 4) {
+    let entries;
+    try {
+        entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+        return null;
     }
-    return numbers;
-}
-
-function section(body, name) {
-    const match = (body ?? "").match(new RegExp(`##\\s+${name}\\s*\\n([\\s\\S]*?)(?=\\n##\\s|$)`, "i"));
-    return match ? match[1].trim() : null;
-}
-
-function field(body, name) {
-    const match = (body ?? "").match(new RegExp(`^${name}:\\s*(.+)$`, "im"));
-    return match ? match[1].trim() : null;
-}
-
-function validationOf(pr) {
-    if (!pr) return { state: "none", label: "Not started" };
-    const check = (pr.statusCheckRollup ?? []).find((c) => c.name === VALIDATION_CHECK);
-    if (!check) return { state: "none", label: "No CI run" };
-    if (check.status && check.status !== "COMPLETED") return { state: "running", label: "Running", url: check.detailsUrl };
-    const ok = check.conclusion === "SUCCESS";
-    return { state: ok ? "passed" : "failed", label: ok ? "Passed" : `Failed (${(check.conclusion ?? "unknown").toLowerCase()})`, url: check.detailsUrl };
-}
-
-function stageOf(issue, pr, workerRunning, isNextQueued) {
-    const labels = issue.labels.map((l) => l.name);
-    if (pr?.state === "MERGED") return "merged";
-    if (pr?.state === "OPEN") return "pr-opened";
-    if (labels.includes("aw:blocked")) return "blocked";
-    if (issue.state === "CLOSED") return "closed";
-    if (labels.includes("aw:queued")) return workerRunning && isNextQueued ? "working" : "queued";
-    return "untracked";
-}
-
-function buildItems(issues, prs, runs) {
-    const workerRunning = runs.some((r) => r.workflowName === "AW Demo: Worker" && r.status !== "completed");
-    const nextQueued = issues
-        .filter((i) => i.state === "OPEN" && i.labels.some((l) => l.name === "aw:queued"))
-        .map((i) => i.number)
-        .sort((a, b) => a - b)[0];
-
-    return issues
-        .sort((a, b) => a.number - b.number)
-        .map((issue) => {
-            const pr = prs
-                .filter((p) => linkedIssueNumbers(p.body).has(issue.number))
-                .sort((a, b) => b.number - a.number)[0];
-            const stage = stageOf(issue, pr, workerRunning, issue.number === nextQueued);
-            const end = pr ? pr.createdAt : (issue.closedAt ?? null);
-            return {
-                number: issue.number,
-                title: issue.title.replace(/^\[modernize\]\s*/i, ""),
-                url: issue.url,
-                stage,
-                finding: field(issue.body, "Finding"),
-                source: field(issue.body, "Source"),
-                problem: section(issue.body, "Problem"),
-                acceptance: section(issue.body, "Acceptance criteria"),
-                validationCommand: section(issue.body, "Validation"),
-                startedAt: issue.createdAt,
-                endedAt: end,
-                updatedAt: [issue.updatedAt, pr?.updatedAt].filter(Boolean).sort().at(-1),
-                validation: validationOf(pr),
-                pr: pr ? { number: pr.number, url: pr.url, state: pr.state, createdAt: pr.createdAt } : null,
-            };
-        });
-}
-
-function buildActivity(issues, prs, runs) {
-    const events = [];
-    for (const run of runs) {
-        const verb = run.status !== "completed" ? (run.status === "queued" ? "queued" : "running") : run.conclusion;
-        const name = run.workflowName === RESET_WORKFLOW ? run.displayTitle : run.workflowName;
-        events.push({ at: run.startedAt || run.createdAt, kind: "run", text: `${name} — ${verb}`, url: run.url, state: verb });
+    if (entries.some((e) => e.isFile() && e.name === name)) return join(dir, name);
+    if (depth <= 0) return null;
+    for (const entry of entries.filter((e) => e.isDirectory())) {
+        const found = await findFile(join(dir, entry.name), name, depth - 1);
+        if (found) return found;
     }
-    for (const issue of issues) {
-        events.push({ at: issue.createdAt, kind: "issue", text: `Issue #${issue.number} created by intake`, url: issue.url, state: "info" });
-    }
-    for (const pr of prs) {
-        events.push({ at: pr.createdAt, kind: "pr", text: `PR #${pr.number} opened`, url: pr.url, state: "success" });
-        if (pr.mergedAt) events.push({ at: pr.mergedAt, kind: "pr", text: `PR #${pr.number} merged`, url: pr.url, state: "success" });
-    }
-    return events.filter((e) => e.at).sort((a, b) => b.at.localeCompare(a.at)).slice(0, ACTIVITY_LIMIT);
+    return null;
 }
 
-export async function loadState(repo) {
-    const fetchedAt = new Date().toISOString();
-    const [issues, prs, runs] = await Promise.all([
-        attempt("issues", () => gh(["issue", "list", "-R", repo, "--label", DEMO_LABEL, "--state", "all", "-L", "50",
-            "--json", "number,title,state,labels,body,url,createdAt,updatedAt,closedAt"])),
-        attempt("pull requests", () => gh(["pr", "list", "-R", repo, "--label", DEMO_LABEL, "--state", "all", "-L", "50",
-            "--json", "number,title,state,body,url,createdAt,updatedAt,mergedAt,statusCheckRollup"])),
-        attempt("workflow runs", () => gh(["run", "list", "-R", repo, "-L", String(RUN_LIMIT),
-            "--json", "databaseId,workflowName,displayTitle,status,conclusion,createdAt,startedAt,updatedAt,url,event"])),
-    ]);
+async function readJsonFile(path) {
+    try {
+        return JSON.parse(await readFile(path, "utf8"));
+    } catch {
+        return null;
+    }
+}
 
-    const errors = [issues, prs, runs].filter((r) => !r.ok).map((r) => r.error);
-    const issueList = issues.ok ? issues.value : [];
-    const prList = prs.ok ? prs.value : [];
-    const trackedRuns = runs.ok ? runs.value.filter((r) => TRACKED_WORKFLOWS.includes(r.workflowName)) : [];
-    // Runs before the latest applied reset belong to a previous demo session.
-    const lastReset = trackedRuns.find((r) => r.workflowName === RESET_WORKFLOW
-        && r.conclusion === "success" && !/dry run/i.test(r.displayTitle ?? ""));
-    const runList = lastReset ? trackedRuns.filter((r) => r.createdAt >= lastReset.createdAt) : trackedRuns;
-    const resetRun = trackedRuns.find((r) => r.workflowName === RESET_WORKFLOW) ?? null;
-    const items = buildItems(issueList, prList, runList);
-    const activeRun = runList.find((r) => AGENT_WORKFLOWS.includes(r.workflowName) && r.status !== "completed") ?? null;
-    const lastAgentRun = runList.find((r) => AGENT_WORKFLOWS.includes(r.workflowName)) ?? null;
+function slimJobs(response) {
+    return (response?.jobs ?? []).map((j) => ({
+        id: j.id,
+        name: j.name,
+        status: j.status,
+        conclusion: j.conclusion,
+        startedAt: j.started_at,
+        completedAt: j.completed_at,
+        url: j.html_url,
+        steps: (j.steps ?? []).map((s) => ({
+            number: s.number, name: s.name, status: s.status, conclusion: s.conclusion,
+            startedAt: s.started_at, completedAt: s.completed_at,
+        })),
+    }));
+}
 
-    const count = (stage) => items.filter((i) => i.stage === stage).length;
-    const summary = {
-        queued: count("queued"),
-        working: count("working"),
-        delivered: count("pr-opened") + count("merged"),
-        blocked: count("blocked"),
-    };
-
-    let overall = "idle";
-    if (errors.length) overall = "unavailable";
-    else if (activeRun) overall = "working";
-    else if (summary.blocked || lastAgentRun?.conclusion === "failure") overall = "attention";
-    else if (summary.delivered && !summary.queued) overall = "delivered";
-
+function slimDetection(result) {
+    if (!result) return null;
     return {
-        repo,
-        fetchedAt,
-        errors,
-        overall,
-        summary,
-        activeRun,
-        lastAgentRun,
-        resetRun,
-        items,
-        activity: buildActivity(issueList, prList, runList),
-        available: { issues: issues.ok, prs: prs.ok, runs: runs.ok },
+        conclusion: result.conclusion ?? result.job_result ?? null,
+        promptInjection: result.prompt_injection === true,
+        secretLeak: result.secret_leak === true,
+        maliciousPatch: result.malicious_patch === true,
     };
+}
+
+// ---------------------------------------------------------------- collector
+
+class RepoCollector {
+    constructor(repo) {
+        this.repo = repo;
+        this.dir = join(tmpdir(), "aw-factory-cache", repo.replace(/[^A-Za-z0-9._-]+/g, "__"));
+        this.core = null;               // { at, promise }
+        this.slow = new Map();          // key -> { at, promise }
+        this.jobs = new Map();          // runId -> { ok, at, value, final }
+        this.annotations = new Map();   // jobId -> { ok, at, value }
+        this.ciAnnotations = new Map(); // check url -> text
+        this.usage = { status: "idle", at: null, error: null, records: {}, lineage: {}, attempted: {} };
+        this.usagePromise = null;
+        this.lastUsageAttempt = 0;
+        this.audits = new Map();        // runId -> { status, at, value, error }
+        this.auditQueue = Promise.resolve();
+        this.loaded = this.loadDisk();
+    }
+
+    // ------------------------------------------------ disk cache
+
+    async loadDisk() {
+        await mkdir(this.dir, { recursive: true });
+        const cache = await readJsonFile(join(this.dir, "cache.json"));
+        if (cache?.version !== CACHE_VERSION) return;
+        Object.assign(this.usage, { records: cache.records ?? {}, lineage: cache.lineage ?? {}, attempted: cache.attempted ?? {} });
+        if (Object.keys(this.usage.records).length) Object.assign(this.usage, { status: "ok", at: cache.usageAt ?? null });
+        for (const [id, value] of Object.entries(cache.jobs ?? {})) this.jobs.set(Number(id), { ok: true, at: cache.savedAt, value, final: true });
+        for (const [id, value] of Object.entries(cache.annotations ?? {})) this.annotations.set(Number(id), { ok: true, at: cache.savedAt, value });
+        for (const [url, text] of Object.entries(cache.ciAnnotations ?? {})) this.ciAnnotations.set(url, text);
+    }
+
+    saveDisk() {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = setTimeout(() => {
+            const jobs = Object.fromEntries([...this.jobs].filter(([, v]) => v.final).map(([k, v]) => [k, v.value]));
+            const annotations = Object.fromEntries([...this.annotations].filter(([, v]) => v.ok).map(([k, v]) => [k, v.value]));
+            const body = {
+                version: CACHE_VERSION, savedAt: new Date().toISOString(), usageAt: this.usage.at,
+                records: this.usage.records, lineage: this.usage.lineage, attempted: this.usage.attempted,
+                jobs, annotations, ciAnnotations: Object.fromEntries(this.ciAnnotations),
+            };
+            writeFile(join(this.dir, "cache.json"), JSON.stringify(body)).catch((error) => {
+                console.error(`aw-factory: could not write cache: ${error.message}`);
+            });
+        }, 500);
+        this.saveTimer.unref?.();
+    }
+
+    // ------------------------------------------------ cached fetches
+
+    cached(key, ttl, fn, force) {
+        const hit = this.slow.get(key);
+        if (!force && hit && Date.now() - hit.at < ttl) return hit.promise;
+        const promise = fn();
+        this.slow.set(key, { at: Date.now(), promise });
+        return promise;
+    }
+
+    repoConfig(force) {
+        return this.cached("config", SLOW_TTL_MS, async () => {
+            try {
+                const text = await ghText(["api", "-H", "Accept: application/vnd.github.raw+json", `repos/${this.repo}/contents/.github/aw-factory.json`]);
+                return { ok: true, value: mergeConfig(JSON.parse(text)?.canvas), found: true };
+            } catch (error) {
+                return { ok: isNotFound(error), value: mergeConfig(), found: false, error: isNotFound(error) ? null : error.message };
+            }
+        }, force);
+    }
+
+    workflows(force) {
+        return this.cached("workflows", WORKFLOWS_TTL_MS, () => attempt("workflows", async () => {
+            const json = await ghJson(["api", `repos/${this.repo}/actions/workflows?per_page=100`]);
+            return (json?.workflows ?? []).map((w) => ({ id: w.id, name: w.name, path: w.path, state: w.state }));
+        }), force);
+    }
+
+    async fetchCore() {
+        const config = (await this.repoConfig()).value;
+        const [issues, prs, runs] = await Promise.all([
+            attempt("issues", () => ghJson(["issue", "list", "-R", this.repo, "--label", config.labels.demo, "--state", "all", "-L", "100",
+                "--json", "number,title,state,labels,body,url,createdAt,updatedAt,closedAt"])),
+            attempt("pull requests", () => ghJson(["pr", "list", "-R", this.repo, "--state", "all", "-L", "60",
+                "--json", "number,title,state,body,url,headRefName,baseRefName,additions,deletions,createdAt,updatedAt,mergedAt,closedAt,labels,isDraft,statusCheckRollup,closingIssuesReferences"])),
+            attempt("workflow runs", () => ghJson(["run", "list", "-R", this.repo, "-L", String(RUN_LIMIT),
+                "--json", "databaseId,number,workflowName,displayTitle,status,conclusion,createdAt,startedAt,updatedAt,url,event,headBranch"])),
+        ]);
+        return { config, issues, prs, runs };
+    }
+
+    async ensureJobs(runs, force) {
+        const now = Date.now();
+        const todo = runs.filter((run) => {
+            const hit = this.jobs.get(run.databaseId);
+            if (!hit) return true;
+            if (hit.final) return false;
+            return force || now - Date.parse(hit.at) > ACTIVE_JOBS_TTL_MS || run.status === "completed";
+        });
+        await Promise.all(todo.map(async (run) => {
+            const result = await attempt(`jobs for run ${run.databaseId}`, async () =>
+                slimJobs(await ghJson(["api", `repos/${this.repo}/actions/runs/${run.databaseId}/jobs?per_page=100`])));
+            if (!result.ok) {
+                const previous = this.jobs.get(run.databaseId);
+                this.jobs.set(run.databaseId, previous ? { ...previous, error: result.error } : result);
+                return;
+            }
+            const final = run.status === "completed" && result.value.every((j) => j.status === "completed");
+            this.jobs.set(run.databaseId, { ...result, final });
+            if (final) await this.ensureAnnotations(result.value.filter((j) => j.conclusion === "failure" || j.conclusion === "timed_out"));
+        }));
+        if (todo.length) this.saveDisk();
+    }
+
+    async ensureAnnotations(jobs) {
+        await Promise.all(jobs.filter((j) => !this.annotations.has(j.id)).map(async (job) => {
+            const result = await attempt(`annotations for job ${job.id}`, async () => {
+                const list = await ghJson(["api", `repos/${this.repo}/check-runs/${job.id}/annotations`]);
+                return (list ?? []).map((a) => ({ level: a.annotation_level, title: a.title ?? null, message: a.message }));
+            });
+            if (result.ok) this.annotations.set(job.id, result);
+        }));
+    }
+
+    async ensureCiAnnotations(prs, config) {
+        const failing = prs.filter((p) => p.state === "OPEN" && isFactoryPr(p, config))
+            .flatMap((p) => p.statusCheckRollup ?? [])
+            .filter((c) => c.status === "COMPLETED" && !["SUCCESS", "NEUTRAL", "SKIPPED"].includes(c.conclusion)
+                && c.detailsUrl && !this.ciAnnotations.has(c.detailsUrl));
+        await Promise.all(failing.map(async (check) => {
+            const jobId = check.detailsUrl.match(/\/job\/(\d+)/)?.[1];
+            if (!jobId) return;
+            try {
+                const list = await ghJson(["api", `repos/${this.repo}/check-runs/${jobId}/annotations`]);
+                const messages = (list ?? []).filter((a) => a.annotation_level === "failure").map((a) => a.message);
+                const text = messages.find((m) => !/^Process completed with exit code/i.test(m)) ?? messages[0];
+                if (text) this.ciAnnotations.set(check.detailsUrl, text);
+            } catch (error) {
+                console.error(`aw-factory: annotations for ${check.detailsUrl}: ${error.message}`);
+            }
+        }));
+    }
+
+    assessment(runs, config, force) {
+        const latest = runs.filter((r) => kindOf(r, config) === "assessment").sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        const success = latest.find((r) => r.status === "completed" && r.conclusion === "success");
+        const key = `assessment:${success?.databaseId ?? "committed"}`;
+        return this.cached(key, success ? Infinity : SLOW_TTL_MS, () => attempt("assessment", async () => {
+            const notes = [];
+            if (success) {
+                try {
+                    return await this.assessmentFromArtifact(success, config);
+                } catch (error) {
+                    notes.push(`Artifact from ${config.workflows.assessment} run ${success.databaseId} unavailable (${error.message}); showing the committed report`);
+                }
+            } else if (latest.length) {
+                notes.push(`No successful ${config.workflows.assessment} run yet; showing the committed report`);
+            } else {
+                notes.push(`No ${config.workflows.assessment} workflow run in this repository yet; showing the committed report`);
+            }
+            const committed = await this.assessmentFromRepo(config);
+            if (committed) committed.notes = notes;
+            return committed;
+        }), force);
+    }
+
+    async assessmentFromArtifact(run, config) {
+        const target = join(this.dir, `assessment-${run.databaseId}`);
+        let file = await findFile(target, "assessment.json");
+        if (!file) {
+            await mkdir(target, { recursive: true });
+            await ghText(["run", "download", String(run.databaseId), "-R", this.repo, "-n", config.assessment.artifact, "-D", target], { timeout: 120_000 });
+            file = await findFile(target, "assessment.json");
+        }
+        if (!file) throw new Error(`artifact ${config.assessment.artifact} has no assessment.json`);
+        const json = await readJsonFile(file);
+        const deps = await readJsonFile(join(file, "..", "dependencies-health.json"));
+        return {
+            source: "artifact",
+            sourceLabel: `Artifact "${config.assessment.artifact}" from ${config.workflows.assessment} run ${run.databaseId}`,
+            runId: run.databaseId,
+            json,
+            packages: deps?.packageGovernance ? { total: deps.packageGovernance.totalDistinctPackages ?? null } : null,
+            links: [{ label: "Assessment run and artifact", url: run.url }],
+            notes: [],
+        };
+    }
+
+    async assessmentFromRepo(config) {
+        const base = config.assessment.committedPath.replace(/\/+$/, "");
+        const raw = (path) => ghText(["api", "-H", "Accept: application/vnd.github.raw+json", `repos/${this.repo}/contents/${path}`]);
+        let json;
+        try {
+            json = JSON.parse(await raw(`${base}/assessment.json`));
+        } catch (error) {
+            if (isNotFound(error)) return null;
+            throw error;
+        }
+        let packages = null;
+        try {
+            const deps = JSON.parse(await raw(`${base}/dependencies-health.json`));
+            packages = { total: deps?.packageGovernance?.totalDistinctPackages ?? null };
+        } catch (error) {
+            if (!isNotFound(error)) console.error(`aw-factory: dependencies-health.json: ${error.message}`);
+        }
+        const blob = (p) => `https://github.com/${this.repo}/blob/HEAD/${base}/${p}`;
+        return {
+            source: "committed",
+            sourceLabel: `Committed report: ${base} (default branch)`,
+            json,
+            packages,
+            links: [
+                { label: "Assessment report", url: blob("assessment.md") },
+                { label: "Project graph", url: blob("assessment/project-graph.md") },
+                { label: "Package details", url: blob("assessment/nuget/aggregate-packages.md") },
+                { label: "Findings CSV", url: blob("assessment.csv") },
+            ],
+            notes: [],
+        };
+    }
+
+    // ------------------------------------------------ gh-aw usage (background)
+
+    agenticWorkflowIds(workflows, config) {
+        const names = [config.workflows.assessment, config.workflows.intake, config.workflows.worker];
+        return (workflows ?? [])
+            .filter((w) => names.includes(w.name) && /\.lock\.ya?ml$/.test(w.path))
+            .map((w) => `${this.repo}/${w.path.split("/").pop().replace(/\.lock\.ya?ml$/, "")}`);
+    }
+
+    maybeCollectUsage(runs, workflows, config) {
+        const agentic = runs.filter((r) => AGENTIC_KINDS.includes(kindOf(r, config)));
+        const missing = agentic.filter((r) => r.status === "completed" && !this.usage.records[r.databaseId]
+            && (this.usage.attempted[r.databaseId] ?? 0) < USAGE_MAX_ATTEMPTS);
+        if (!missing.length || this.usagePromise || Date.now() - this.lastUsageAttempt < USAGE_RETRY_MS) return;
+        const targets = this.agenticWorkflowIds(workflows, config);
+        if (!targets.length) {
+            Object.assign(this.usage, { status: "unavailable", at: new Date().toISOString(), error: "No gh-aw (.lock.yml) factory workflows found" });
+            return;
+        }
+        const minId = Math.min(...missing.map((r) => r.databaseId));
+        const count = Math.min(80, agentic.filter((r) => r.databaseId >= minId).length + 2);
+        this.lastUsageAttempt = Date.now();
+        this.usage.status = "collecting";
+        this.usagePromise = this.collectUsage(targets, minId, count, missing).finally(() => { this.usagePromise = null; });
+    }
+
+    async collectUsage(targets, minId, count, missing) {
+        const out = join(this.dir, "gh-aw-logs");
+        try {
+            await mkdir(out, { recursive: true });
+            const json = await ghJson(["aw", "logs", ...targets, "--json", "-v", "-c", String(count),
+                "--after-run-id", String(minId - 1), "-o", out], { timeout: GH_AW_TIMEOUT_MS, cwd: this.dir });
+            for (const run of json?.runs ?? []) {
+                if (run.status !== "completed") continue;
+                const record = slimLogsRecord(run);
+                const detectionFile = run.logs_path ? await findFile(run.logs_path, "detection_result.json", 3) : null;
+                record.detection = slimDetection(detectionFile ? await readJsonFile(detectionFile) : null);
+                this.usage.records[record.runId] = record;
+            }
+            Object.assign(this.usage.lineage, lineageFromLogs(json));
+            for (const run of missing) {
+                if (!this.usage.records[run.databaseId]) this.usage.attempted[run.databaseId] = (this.usage.attempted[run.databaseId] ?? 0) + 1;
+            }
+            Object.assign(this.usage, { status: "ok", at: new Date().toISOString(), error: null });
+        } catch (error) {
+            for (const run of missing) this.usage.attempted[run.databaseId] = (this.usage.attempted[run.databaseId] ?? 0) + 1;
+            Object.assign(this.usage, {
+                status: Object.keys(this.usage.records).length ? "ok" : "unavailable",
+                at: new Date().toISOString(),
+                error: `gh aw logs: ${error.message}`,
+            });
+        }
+        this.saveDisk();
+    }
+
+    // ------------------------------------------------ gh-aw audit (lazy, per run)
+
+    requestAudit(run) {
+        const id = run.databaseId;
+        const existing = this.audits.get(id);
+        if (existing && existing.status !== "unavailable") return existing;
+        if (run.status !== "completed") return { status: "not-ready", note: "gh aw audit runs after the run completes" };
+        const entry = { status: "collecting", at: new Date().toISOString() };
+        this.audits.set(id, entry);
+        this.auditQueue = this.auditQueue.then(() => this.runAudit(id, entry));
+        return entry;
+    }
+
+    async runAudit(id, entry) {
+        const file = join(this.dir, "audits", `${id}.json`);
+        const cached = await readJsonFile(file);
+        if (cached) {
+            Object.assign(entry, { status: "ok", value: cached, at: (await stat(file)).mtime.toISOString() });
+            return;
+        }
+        const out = join(this.dir, "gh-aw-audit");
+        try {
+            await mkdir(join(this.dir, "audits"), { recursive: true });
+            const json = await ghJson(["aw", "audit", String(id), "--repo", this.repo, "--json", "-o", out], { timeout: GH_AW_TIMEOUT_MS, cwd: this.dir });
+            const detectionFile = await findFile(join(out, `run-${id}`), "detection_result.json", 3);
+            const value = slimAudit(json, detectionFile ? await readJsonFile(detectionFile) : null);
+            await writeFile(file, JSON.stringify(value));
+            Object.assign(entry, { status: "ok", value, at: new Date().toISOString() });
+        } catch (error) {
+            Object.assign(entry, { status: "unavailable", error: `gh aw audit: ${error.message}`, at: new Date().toISOString() });
+        }
+    }
+
+    warmAudits(runs, config) {
+        const start = deriveCycles(runs, config).at(-1).start;
+        runs.filter((r) => AGENTIC_KINDS.includes(kindOf(r, config)) && r.status === "completed" && (!start || r.createdAt >= start))
+            .slice(0, AUDIT_WARM_LIMIT)
+            .forEach((r) => { if (!this.audits.has(r.databaseId)) this.requestAudit(r); });
+    }
+
+    // ------------------------------------------------ assembly
+
+    collect(force = false) {
+        if (force || !this.core || Date.now() - this.core.at >= CORE_TTL_MS) {
+            const promise = this.loaded.then(() => this.assemble(force));
+            this.core = { at: Date.now(), promise };
+            promise.catch(() => { this.core = null; });
+        }
+        return this.core.promise;
+    }
+
+    async assemble(force) {
+        const { config, issues, prs, runs } = await this.fetchCore();
+        const runList = runs.ok ? runs.value : [];
+        const workflows = await this.workflows(force);
+        const start = deriveCycles(runList, config).at(-1).start;
+        const factory = runList.filter((r) => kindOf(r, config));
+        const current = factory.filter((r) => AGENTIC_KINDS.includes(kindOf(r, config)) && (!start || r.createdAt >= start));
+        const latestAssessment = factory.find((r) => kindOf(r, config) === "assessment");
+        const jobRuns = [...new Set([...current.slice(0, JOB_FETCH_LIMIT), latestAssessment].filter(Boolean))];
+        const [assessment] = await Promise.all([
+            this.assessment(runList, config, force),
+            this.ensureJobs(jobRuns, force),
+            prs.ok ? this.ensureCiAnnotations(prs.value, config) : null,
+        ]);
+        if (runs.ok && workflows.ok) {
+            this.maybeCollectUsage(runList, workflows.value, config);
+            if (!this.usagePromise) this.warmAudits(runList, config);
+        }
+        return {
+            repo: this.repo,
+            fetchedAt: new Date().toISOString(),
+            config,
+            issues, prs, runs,
+            assessment,
+        };
+    }
+
+    // Jobs, annotations and usage are read at render time so background
+    // collection shows up on the next poll without refetching the lists.
+    snapshot(raw) {
+        const jobs = {};
+        for (const run of raw.runs.value ?? []) {
+            const hit = this.jobs.get(run.databaseId);
+            if (hit) jobs[run.databaseId] = { ok: hit.ok, at: hit.at, value: hit.value, error: hit.error };
+        }
+        return {
+            ...raw,
+            jobs,
+            annotations: Object.fromEntries(this.annotations),
+            ciAnnotations: Object.fromEntries(this.ciAnnotations),
+            usage: { ...this.usage, collecting: Boolean(this.usagePromise) },
+            now: new Date().toISOString(),
+        };
+    }
+
+    async state(force) {
+        return buildState(this.snapshot(await this.collect(force)));
+    }
+
+    async runDetail(runId) {
+        const raw = await this.collect(false);
+        const run = (raw.runs.value ?? []).find((r) => r.databaseId === Number(runId));
+        if (!run) return null;
+        await this.ensureJobs([run], false);
+        const hit = this.jobs.get(run.databaseId);
+        await this.ensureAnnotations((hit?.value ?? []).filter((j) => j.conclusion === "failure" || j.conclusion === "timed_out"));
+        const audit = AGENTIC_KINDS.includes(kindOf(run, raw.config)) ? this.requestAudit(run) : null;
+        return buildRunDetail(this.snapshot(raw), run.databaseId, audit && { ...audit });
+    }
+
+    // The only write the canvas performs: dispatch the reset workflow, which does
+    // the actual work on GitHub and records every change in its run summary.
+    async dispatchReset({ restartIntake }) {
+        const config = (await this.repoConfig()).value;
+        await ghText(["workflow", "run", config.resetWorkflowFile, "-R", this.repo, "--ref", "main",
+            "-f", "dry_run=false", "-f", `restart_intake=${restartIntake ? "true" : "false"}`]);
+        this.core = null;
+    }
+}
+
+const collectors = new Map();
+export function collectorFor(repo) {
+    if (!collectors.has(repo)) collectors.set(repo, new RepoCollector(repo));
+    return collectors.get(repo);
 }
