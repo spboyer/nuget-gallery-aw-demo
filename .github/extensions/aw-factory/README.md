@@ -18,6 +18,7 @@ It runs in two places from the same code:
 | Area | Contents | Source |
 |---|---|---|
 | Header | Repository, current cycle, collection time, overall status, and whether `.github/aw-factory.json` or the defaults are in use (linking to [`aw-demo/ADOPT.md`](../../../aw-demo/ADOPT.md)). The overall status is one of *Working*, *Awaiting CI*, *Awaiting review*, *Blocked*, *Delivered* (at least one PR merged and nothing open), *Idle*, *Resetting* or *Data unavailable*. Golden signals: lead time (median, issue created to PR opened), throughput (PRs this cycle), errors (open incidents, with failed runs that a later run fixed counted as *resolved* and linked), queue depth, workers busy of the WIP limit, and AI credits this cycle with tokens, AIC per opened PR and, once a PR merges, AIC per merged PR | All of the below |
+| Executive summary | The first section under the title rows, for a viewer who is not an engineer. One sentence for the current cycle, for example *Cycle c23: 3 issues became 4 PRs in 8 min. 4 waiting for review.* The time runs from the first issue filed to the last PR opened, over the issues that have PRs. Four figures follow: **Delivered** (merged PRs of opened PRs), **In progress** (workers running and PRs in CI), **Needs you** (the blocking *Needs attention* items plus PRs waiting for review, each opening its drawer; advisory notes don't count) and **Cost** (AIC this cycle and, once a PR merges, AIC per merged PR). When gh-aw has measured nothing, Cost reads *Not measured* with the reason, never 0. The summary scrolls away; the title rows, golden signals, policy and notice stay pinned | The shaped state below |
 | Policy and limits | How the work is done, without clicking: intake and worker engine, model routing and models seen, timeout, issues/PRs per run, WIP limit, line budget, parts per stack, the paths workers may edit, threat detection, retries, and the gh-aw AIC caps (`max-ai-credits`, `max-daily-ai-credits`) with the spend bound they imply per intake run. A setting that isn't in the workflow frontmatter says so | Intake and worker workflow `.md` sources, `.github/aw-factory.json`, gh-aw run data |
 | Now / next / needs attention | One line on what is running, what happens next, and what needs a person (blocked issues, unresolved failed runs, failing CI, PRs over budget, CI awaiting approval, a failed Stack CI trigger, an interrupted reset). A failure that a later run fixed is listed as resolved, not as needing attention. Every phrase opens its drawer | The shaped state below |
 | Station flow | Assessment, Intake, Queue, Worker (agent, threat detection, safe outputs), PR, CI, Review. Each shows work in progress, active and waiting time, and an andon with the GitHub annotation text when a run stops | Actions runs, jobs and check-run annotations; labels; PR checks |
@@ -240,6 +241,7 @@ cycles, stacks (part order, merge order), check classification (approval,
 advisory size), worker and intake outcomes, resolved versus open failures, the
 overall status, dispatch waves, AIC caps, the Stack CI trigger, configuration
 aliases, usage states and the token roll-up, AIC per opened and merged PR,
-panel data states, policy from workflow frontmatter, the dry-run reset plan,
-gh-aw record slimming and lineage, and the full view state built from the
-fixture.
+the executive summary (headline counts, *Needs you* with and without
+failures, unmeasured AIC), panel data states, policy from workflow
+frontmatter, the dry-run reset plan, gh-aw record slimming and lineage, and
+the full view state built from the fixture.
