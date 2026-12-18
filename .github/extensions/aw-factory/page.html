@@ -66,8 +66,10 @@
   @keyframes pulse { 50% { opacity: .2; } }
   @media (prefers-reduced-motion: reduce) { .badge.live::before { animation: none; } }
 
-  /* header: one row of title, context and actions; config and notes on a second line */
-  header { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--border); }
+  /* header: one row of title, context and actions; config and notes on a second line.
+     The summary below it scrolls away; the signals, policy and notice stay pinned under it. */
+  header { position: sticky; top: 0; z-index: 6; background: var(--bg); }
+  .kpis { position: sticky; top: var(--head-h, 59px); z-index: 5; background: var(--bg); border-bottom: 1px solid var(--border); }
   .bar { display: flex; flex-wrap: nowrap; align-items: center; gap: 16px; padding: 10px 20px 2px; }
   .bar h1 { margin: 0; font-size: 16px; line-height: 22px; font-weight: 600; flex: none; white-space: nowrap; }
   .bar > #overall, .bar > button { flex: none; white-space: nowrap; }
@@ -80,6 +82,24 @@
   .meta2 > #overall-note { margin-left: auto; min-width: 0; }
   .meta b { color: var(--fg); font-weight: 600; }
   .spacer { flex: 1; }
+  /* executive summary: one plain-language headline and four figures for the current cycle */
+  .summary { border-top: 1px solid var(--border); padding: 10px 20px 12px; display: grid; gap: 8px; }
+  .sum-head { margin: 0; font-size: 15px; line-height: 21px; font-weight: 600; }
+  .sum-figs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr); border: 1px solid var(--border); border-radius: 8px; }
+  .fig { padding: 7px 12px 8px; border-right: 1px solid var(--border); min-width: 0; }
+  .fig:last-child { border-right: 0; }
+  .fig .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; font-weight: 600; }
+  .fig .v { font-size: 20px; line-height: 26px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fig .v small { font-size: 12px; font-weight: 500; color: var(--muted); margin-right: 8px; }
+  .fig .v .none { font-size: 16px; color: var(--muted); }
+  .fig .s { font-size: 12px; color: var(--muted); line-height: 16px; height: 32px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .fig .s .dot { padding: 0 5px; }
+  .fig .s a.att { color: var(--red); }
+  @media (max-width: 1000px) {
+    .sum-figs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .fig:nth-child(2) { border-right: 0; }
+    .fig:nth-child(-n+2) { border-bottom: 1px solid var(--border); }
+  }
   .signals { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--border); }
   .signal { padding: 8px 14px 9px; border-right: 1px solid var(--border); cursor: default; }
   .signal:last-child { border-right: 0; }
@@ -290,6 +310,17 @@
     <button id="reset" type="button" class="danger">Reset demo…</button>
   </div>
   <div class="meta meta2"><span id="config">Config <b>—</b></span><span id="tznote"></span><span id="overall-note" class="ellipsis"></span></div>
+</header>
+<section class="summary" id="summary" aria-label="Executive summary for the current cycle">
+  <p class="sum-head" id="sum-head">Loading the cycle summary…</p>
+  <div class="sum-figs">
+    <div class="fig" id="fig-delivered"><div class="k">Delivered</div><div class="v">—</div><div class="s"></div></div>
+    <div class="fig" id="fig-progress"><div class="k">In progress</div><div class="v">—</div><div class="s"></div></div>
+    <div class="fig" id="fig-needs"><div class="k">Needs you</div><div class="v">—</div><div class="s"></div></div>
+    <div class="fig" id="fig-cost"><div class="k">Cost</div><div class="v">—</div><div class="s"></div></div>
+  </div>
+</section>
+<div class="kpis">
   <section class="signals" aria-label="Golden signals for the current cycle">
     <div class="signal" id="sig-lead"><div class="k">Lead time</div><div class="v">—</div><div class="s">median, issue created → PR opened</div></div>
     <div class="signal" id="sig-throughput"><div class="k">Throughput</div><div class="v">—</div><div class="s">PRs opened this cycle</div></div>
@@ -304,7 +335,7 @@
     <div class="pol"><div class="k">Guardrails</div><div class="v muted">—</div></div>
   </section>
   <div id="notice" class="notice n-info" role="status" aria-live="polite"><span class="text">Loading factory data from GitHub…</span></div>
-</header>
+</div>
 
 <main>
   <section class="nowbar" id="nowbar" aria-label="What is happening now" aria-live="polite"></section>
@@ -517,6 +548,61 @@ function renderHeader() {
   const perMerged = sig.aicPerMergedPr != null ? `${aic(sig.aicPerMergedPr)} per merged PR` : "— per merged PR";
   setSig("sig-aic", u.measured ? `${aic(u.aic)} <small>AIC</small>` : "—",
     u.runs ? `${compact(u.tokens)} tokens · ${u.measured} of ${u.runs} runs measured<br>${perOpened} · ${perMerged}` : "no agentic runs this cycle");
+}
+
+// ------------------------------------------------------------ executive summary
+const COST_UNMEASURED = { pending: "Not measured yet", unavailable: "Not measured", "no-model": "Not measured", "no-runs": "No AI runs" };
+function renderSummary() {
+  const S = state.summary;
+  const count = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+  const link = (open, text, cls = "") => `<a href="#" data-open="${esc(open)}"${cls ? ` class="${cls}"` : ""}>${esc(text)}</a>`;
+  const dot = '<span class="dot">·</span>';
+  const fig = (id, value, sub, tone) => {
+    const el = $(id);
+    setHTML(el.querySelector(".v"), value);
+    setHTML(el.querySelector(".s"), sub);
+    el.querySelector(".v").style.color = tone ? `var(--${tone})` : "";
+  };
+  setHTML($("sum-head"), esc(S.headline));
+
+  const D = S.delivered;
+  fig("fig-delivered", D.opened ? `${D.merged} <small>of ${count(D.opened, "PR")} merged</small>` : '<span class="none">No PRs yet</span>',
+    D.opened ? "A person reviews and merges each PR; nothing auto-merges" : "Workers open PRs as they finish", D.merged ? "green" : null);
+
+  const P = S.inProgress;
+  const running = [
+    P.workers ? `${P.workers} <small>${P.workers === 1 ? "worker" : "workers"} running</small>` : null,
+    P.prsInCi.length ? `${P.prsInCi.length} <small>${P.prsInCi.length === 1 ? "PR" : "PRs"} in CI</small>` : null,
+  ].filter(Boolean);
+  const progressSub = [
+    P.issuesInWork.length ? `Working on ${P.issuesInWork.map((n) => link(`item:${n}`, `#${n}`)).join(", ")}` : null,
+    P.prsInCi.length ? `CI on ${P.prsInCi.map((n) => link(`pr:${n}`, `#${n}`)).join(", ")}` : null,
+    P.waitingForRunner ? `${count(P.waitingForRunner, "worker")} waiting for a runner` : null,
+  ].filter(Boolean);
+  fig("fig-progress", running.length ? running.join("") : '<span class="none">Nothing running</span>',
+    progressSub.length ? progressSub.join(dot) : "No workers or CI running right now", running.length ? "blue" : null);
+
+  const N = S.needsYou;
+  const SHOWN = 3;
+  const needsValue = N.blocking
+    ? `${N.count} <small>${count(N.blocking, "problem")}${N.review ? `, ${N.review} to review` : ""}</small>`
+    : `${N.count} <small>${count(N.review, "PR")} to review</small>`;
+  // Problems are listed one by one (at most three, the rest in a tooltip); reviews share one phrase so every PR keeps its link.
+  const problems = N.entries.filter((e) => e.kind === "attention");
+  const reviews = N.entries.filter((e) => e.kind === "review");
+  const rest = problems.slice(SHOWN);
+  const needsSub = [
+    ...problems.slice(0, SHOWN).map((e) => link(e.open, e.text, "att")),
+    rest.length ? `<span title="${esc(rest.map((e) => e.text).join("\n"))}">+${count(rest.length, "more problem")}</span>` : null,
+    reviews.length ? `To review ${reviews.map((e) => link(e.open, `#${e.number}`)).join(", ")}` : null,
+  ].filter(Boolean).join(dot);
+  fig("fig-needs", N.count ? needsValue : '<span class="none">Nothing</span>',
+    N.count ? needsSub : "No problems and no PRs waiting for review", N.blocking ? "red" : N.review ? "purple" : null);
+
+  const C = S.cost;
+  const perMerged = C.perMergedPr != null ? `${aic(C.perMergedPr)} AIC per merged PR` : C.merged ? "Per merged PR: not measured" : "Per merged PR: known once a PR merges";
+  fig("fig-cost", C.status === "measured" ? `${aic(C.aic)} <small>AIC this cycle</small>` : `<span class="none">${esc(COST_UNMEASURED[C.status] ?? "Not measured")}</span>`,
+    [C.status === "measured" ? perMerged : null, C.note].filter(Boolean).map(esc).join("<br>"));
 }
 
 function renderNotice() {
@@ -1204,7 +1290,7 @@ function renderDrawer() {
 // ------------------------------------------------------------ refresh loop
 function render() {
   if (!state) { renderNotice(); return; }
-  renderHeader(); renderPolicy(); renderNotice(); renderNowbar(); renderFlow(); renderLanes(); renderStacks(); renderItems();
+  renderHeader(); renderSummary(); renderPolicy(); renderNotice(); renderNowbar(); renderFlow(); renderLanes(); renderStacks(); renderItems();
   renderAssessment(); renderUsage(); renderHistory(); renderDrawer();
 }
 
@@ -1244,6 +1330,8 @@ document.addEventListener("keydown", (e) => {
   if (el && (e.key === "Enter" || e.key === " ") && el.tagName !== "A") { e.preventDefault(); openDrawer(el.dataset.open, el); }
 });
 $("drawer-close").addEventListener("click", closeDrawer);
+// The signals block pins directly under the header, whatever height the header has.
+new ResizeObserver(([entry]) => document.documentElement.style.setProperty("--head-h", `${entry.target.offsetHeight}px`)).observe(document.querySelector("header"));
 $("scrim").addEventListener("click", closeDrawer);
 $("refresh").addEventListener("click", () => refresh(true));
 $("reset").addEventListener("click", () => {

@@ -550,6 +550,56 @@ test("fixture: the narrative says what runs now, what comes next and what needs 
     assert.deepEqual(narrative.attention, [{ text: "#23 blocked (aw:blocked)", open: "item:23" }], "the blocked issue's failed run is not listed twice");
 });
 
+// Fixture variants for the executive summary.
+const withPrs = (map) => ({ ...fixture.raw, prs: { ...fixture.raw.prs, value: fixture.raw.prs.value.map(map) } });
+const mergePr24 = (p) => (p.number === 24 ? { ...p, state: "MERGED", mergedAt: p.updatedAt } : p);
+const failCiOn25 = (p) => (p.number === 25 ? { ...p, statusCheckRollup: p.statusCheckRollup.map((c) => (c.workflowName === "Status library CI" ? { ...c, status: "COMPLETED", conclusion: "FAILURE", completedAt: c.startedAt } : c)) } : p);
+
+test("fixture: the executive summary headline counts issues, PRs and where each PR waits", () => {
+    const { summary } = fixtureState();
+    assert.equal(summary.headline, "Cycle c8: 1 of 4 issues became 2 PRs in 15 min. 1 waiting for review, 1 in CI.");
+    assert.deepEqual([summary.issues, summary.issuesWithPrs, summary.spanMs], [4, 1, 15.2 * 60_000], "issue #21 filed to PR #25 opened");
+    assert.deepEqual(summary.delivered, { merged: 0, opened: 2 });
+    assert.deepEqual(summary.inProgress, { workers: 1, waitingForRunner: 0, issuesInWork: [22], prsInCi: [25] });
+
+    const merged = buildState(withPrs(mergePr24)).summary;
+    assert.equal(merged.headline, "Cycle c8: 1 of 4 issues became 2 PRs in 15 min. 1 merged, 1 in CI.");
+    assert.deepEqual(merged.delivered, { merged: 1, opened: 2 });
+});
+
+test("fixture: Needs you lists blocking problems first, then PRs waiting for review, each with its drawer handle", () => {
+    const entries = (summary) => summary.needsYou.entries.map((e) => [e.text, e.open]);
+    const failing = buildState(withPrs(failCiOn25)).summary;
+    assert.deepEqual(entries(failing), [["#23 blocked (aw:blocked)", "item:23"], ["#25 CI failing", "pr:25"], ["#24 waiting for review", "pr:24"]]);
+    assert.deepEqual([failing.needsYou.count, failing.needsYou.blocking, failing.needsYou.review], [3, 2, 1]);
+    assert.match(failing.headline, /\. 1 waiting for review, 1 failing CI\.$/);
+
+    // No failures: #23 is not blocked and its worker run succeeded; an advisory size note never needs a person.
+    const raw = withPrs((p) => (p.number === 24 ? { ...p, additions: 500 } : p));
+    const clean = buildState({
+        ...raw,
+        issues: { ...raw.issues, value: raw.issues.value.map((i) => (i.number === 23 ? { ...i, labels: i.labels.filter((l) => l.name !== "aw:blocked") } : i)) },
+        runs: { ...raw.runs, value: raw.runs.value.map((r) => (r.databaseId === 206 ? { ...r, conclusion: "success" } : r)) },
+    });
+    assert.deepEqual(clean.narrative.attention.map((a) => a.text), ["#24 over the 400-line budget (advisory)"]);
+    assert.deepEqual(entries(clean.summary), [["#24 waiting for review", "pr:24"]]);
+    assert.equal(clean.summary.needsYou.blocking, 0);
+});
+
+test("fixture: cost shows measured AIC only, says when it is not measured, and per merged PR once one merges", () => {
+    const { cost } = fixtureState().summary;
+    assert.equal(Number(cost.aic.toFixed(2)), 73.25);
+    assert.deepEqual([cost.status, cost.perMergedPr, cost.note], ["measured", null, "1 run not measured yet"], "the running worker is not measured yet");
+    assert.equal(Number(buildState(withPrs(mergePr24)).summary.cost.perMergedPr.toFixed(2)), 73.25);
+
+    const unmeasured = buildState({ ...fixture.raw, usage: { ...fixture.raw.usage, status: "unavailable", records: {} } });
+    assert.equal(unmeasured.usage.total.aic, 0, "the roll-up total is 0 when nothing was measured");
+    assert.deepEqual([unmeasured.summary.cost.status, unmeasured.summary.cost.aic, unmeasured.summary.cost.perMergedPr], ["unavailable", null, null], "the summary says not measured instead of 0");
+    assert.equal(unmeasured.summary.cost.note, "gh aw logs data unavailable");
+    const pending = buildState({ ...fixture.raw, usage: { ...fixture.raw.usage, status: "ok", records: {} } }).summary.cost;
+    assert.deepEqual([pending.status, pending.aic, pending.note], ["pending", null, "Collecting from gh aw logs"]);
+});
+
 test("intake-to-worker lineage comes from dispatch_workflow run IDs when gh-aw lineage is absent", () => {
     const records = { ...fixture.raw.usage.records, 203: { ...fixture.raw.usage.records[203], safeOutputs: [{ type: "dispatch_workflow", status: "success", runId: 206 }] } };
     const state = buildState({ ...fixture.raw, usage: { ...fixture.raw.usage, records, lineage: {} } });

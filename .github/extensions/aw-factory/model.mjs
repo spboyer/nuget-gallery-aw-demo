@@ -1336,6 +1336,92 @@ export function narrativeOf({ cycleRuns, items, prs, config, ledger = failureLed
     return { now, next, attention, resolved };
 }
 
+// ---------------------------------------------------------------- executive summary
+
+// Whole minutes for a sentence; the board's own clocks keep seconds.
+function plainDuration(ms) {
+    const minutes = Math.round(ms / 60_000);
+    if (minutes < 1) return "under a minute";
+    if (minutes < 60) return `${minutes} min`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 48) return `${hours} h${minutes % 60 ? ` ${minutes % 60} min` : ""}`;
+    return plural(Math.round(hours / 24), "day");
+}
+
+// Open PRs by what they wait for, one bucket each. Review uses the narrative's test:
+// CI passed and the size check is not still running.
+function openPrBuckets(prs) {
+    const open = prs.filter((p) => p.state === "OPEN");
+    const failing = open.filter((p) => p.ci.state === "failed");
+    const review = open.filter((p) => p.ci.state === "passed" && p.size.state !== "running");
+    const inCi = open.filter((p) => !failing.includes(p) && !review.includes(p) && (p.ci.state === "running" || p.size.state === "running"));
+    const waiting = open.filter((p) => !failing.includes(p) && !review.includes(p) && !inCi.includes(p));
+    return { failing, review, inCi, waiting };
+}
+
+// The executive summary: one plain-language headline for the cycle and four figures
+// (delivered, in progress, needs you, cost) for a viewer who is not an engineer.
+// Built only from state buildState already derived. AIC that was not measured is
+// null with a reason, never 0.
+export function summaryOf({ cycle, items, prs, attention, usage, signals }) {
+    const label = cycle?.id ? `Cycle ${cycle.id}` : "This cycle";
+    const merged = prs.filter((p) => p.state === "MERGED").length;
+    const closed = prs.filter((p) => p.state === "CLOSED").length;
+    const { failing, review, inCi, waiting } = openPrBuckets(prs);
+    // Issue filed to PR opened, over the issues that have PRs.
+    const converted = items.filter((i) => i.prs.length);
+    const firstIssue = converted.map((i) => i.createdAt).sort()[0];
+    const lastPr = converted.flatMap((i) => i.prs.map((p) => p.createdAt)).sort().at(-1);
+    const spanMs = firstIssue && lastPr ? span(firstIssue, lastPr) : null;
+
+    const issues = plural(items.length, "issue");
+    const opened = plural(prs.length, "PR");
+    let headline;
+    if (!items.length && !prs.length) headline = `${label}: no issues or PRs yet.`;
+    else if (!prs.length) headline = `${label}: ${issues} filed, no PRs yet.`;
+    else if (!items.length) headline = `${label}: ${opened} opened.`;
+    else if (!converted.length) headline = `${label}: ${issues} filed, ${opened} opened.`;
+    else headline = `${label}: ${converted.length === items.length ? issues : `${converted.length} of ${issues}`} became ${opened}${spanMs != null ? ` in ${plainDuration(spanMs)}` : ""}.`;
+    const status = [
+        merged && `${merged} merged`,
+        review.length && `${review.length} waiting for review`,
+        inCi.length && `${inCi.length} in CI`,
+        failing.length && `${failing.length} failing CI`,
+        waiting.length && `${waiting.length} waiting for CI`,
+        closed && `${closed} closed without merging`,
+    ].filter(Boolean);
+    if (status.length) headline += ` ${status.join(", ")}.`;
+
+    // Problems first, then the reviews only a person can do. Advisory notes never block.
+    const blocking = attention.filter((a) => !a.advisory);
+    const needs = [
+        ...blocking.map((a) => ({ text: a.text, open: a.open, kind: "attention" })),
+        ...review.map((p) => ({ text: `#${p.number} waiting for review`, open: `pr:${p.number}`, kind: "review", number: p.number })),
+    ];
+
+    // "measured" is a floor while some runs are still unmeasured; otherwise the reason it is not measured.
+    const unmeasured = usage.pending + usage.unavailable;
+    let costStatus, costNote = null;
+    if (usage.measured) {
+        costStatus = "measured";
+        if (unmeasured) costNote = `${plural(unmeasured, "run")} not measured yet`;
+    } else if (!usage.runs) [costStatus, costNote] = ["no-runs", "No agentic runs this cycle"];
+    else if (usage.unavailable) [costStatus, costNote] = ["unavailable", "gh aw logs data unavailable"];
+    else if (usage.pending) [costStatus, costNote] = ["pending", "Collecting from gh aw logs"];
+    else [costStatus, costNote] = ["no-model", "No model was called this cycle"];
+
+    return {
+        headline,
+        issues: items.length,
+        issuesWithPrs: converted.length,
+        spanMs,
+        delivered: { merged, opened: prs.length },
+        inProgress: { workers: signals.wip.busy, waitingForRunner: signals.wip.waiting, issuesInWork: items.filter((i) => i.stage === "worker").map((i) => i.number), prsInCi: inCi.map((p) => p.number) },
+        needsYou: { count: needs.length, blocking: blocking.length, review: review.length, entries: needs },
+        cost: { status: costStatus, aic: usage.measured ? usage.aic : null, perMergedPr: signals.aicPerMergedPr, merged, unmeasuredRuns: unmeasured, note: costNote },
+    };
+}
+
 // ---------------------------------------------------------------- policy
 
 // Minimal reader for gh-aw workflow frontmatter: nested maps of scalars. Lists
@@ -1644,6 +1730,17 @@ export function buildState(raw, options = {}) {
     const errors = [raw.issues, raw.prs, raw.runs].filter((s) => s && !s.ok).map((s) => s.error);
     const { overall, overallNote } = overallOf({ errors, resetRun, cycleRuns, stations, narrative, prs: cyclePrs, items });
     const waves = dispatchWaves(workerRuns, now);
+    const signals = {
+        leadTime: { medianMs: median(leadTimes), samples: leadTimes.length },
+        throughput: { prs: delivered, merged, sinceMs: currentCycle.start ? span(currentCycle.start, now) : null },
+        errors: errorSignal(ledger, items, cyclePrs),
+        queueDepth: items.filter((i) => i.stage === "queue").length,
+        wip: { busy: activeWorkers.filter((r) => r.status === "in_progress").length, waiting: activeWorkers.filter((r) => r.status !== "in_progress").length, limit: config.wipLimit },
+        // Per opened PR always; per merged PR only once something has merged.
+        aicPerOpenedPr: delivered && usageRollup.total.measured ? usageRollup.total.aic / delivered : null,
+        aicPerMergedPr: merged && usageRollup.total.measured ? usageRollup.total.aic / merged : null,
+        panel: panelState([raw.issues, raw.prs, raw.runs], items.length + cycleRuns.length),
+    };
 
     return {
         repo: raw.repo,
@@ -1653,6 +1750,7 @@ export function buildState(raw, options = {}) {
         overall,
         overallNote,
         errors,
+        summary: summaryOf({ cycle: { id: cycleId }, items, prs: cyclePrs, attention: narrative.attention, usage: usageRollup.total, signals }),
         config: {
             wipLimit: config.wipLimit, lineBudget: config.lineBudget, maxParts: config.maxParts, labels: config.labels, workflows: config.workflows, adoptionUrl: config.adoptionUrl,
             source: raw.configSource ?? { found: false, path: ".github/aw-factory.json", url: null, error: null },
@@ -1668,17 +1766,7 @@ export function buildState(raw, options = {}) {
             history,
         },
         reset: resetRun ? { id: resetRun.id, url: resetRun.url, status: resetRun.status, conclusion: resetRun.conclusion, title: resetRun.title, createdAt: resetRun.createdAt, dryRun: isDryRun({ displayTitle: resetRun.title }) } : null,
-        signals: {
-            leadTime: { medianMs: median(leadTimes), samples: leadTimes.length },
-            throughput: { prs: delivered, merged, sinceMs: currentCycle.start ? span(currentCycle.start, now) : null },
-            errors: errorSignal(ledger, items, cyclePrs),
-            queueDepth: items.filter((i) => i.stage === "queue").length,
-            wip: { busy: activeWorkers.filter((r) => r.status === "in_progress").length, waiting: activeWorkers.filter((r) => r.status !== "in_progress").length, limit: config.wipLimit },
-            // Per opened PR always; per merged PR only once something has merged.
-            aicPerOpenedPr: delivered && usageRollup.total.measured ? usageRollup.total.aic / delivered : null,
-            aicPerMergedPr: merged && usageRollup.total.measured ? usageRollup.total.aic / merged : null,
-            panel: panelState([raw.issues, raw.prs, raw.runs], items.length + cycleRuns.length),
-        },
+        signals,
         usage: {
             ...usageRollup,
             collector: { status: raw.usage?.status ?? "idle", at: raw.usage?.at ?? null, error: raw.usage?.error ?? null },
