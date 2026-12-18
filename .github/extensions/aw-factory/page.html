@@ -89,10 +89,11 @@
   .fig { padding: 7px 12px 8px; border-right: 1px solid var(--border); min-width: 0; }
   .fig:last-child { border-right: 0; }
   .fig .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; font-weight: 600; }
-  .fig .v { font-size: 20px; line-height: 26px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fig .v { font-size: 20px; line-height: 26px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   .fig .v small { font-size: 12px; font-weight: 500; color: var(--muted); margin-right: 8px; }
   .fig .v .none { font-size: 16px; color: var(--muted); }
-  .fig .s { font-size: 12px; color: var(--muted); line-height: 16px; height: 32px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  /* no clamp: every entry, and so every drawer link, stays visible; the summary scrolls away, so it may grow */
+  .fig .s { font-size: 12px; color: var(--muted); line-height: 16px; min-height: 32px; overflow-wrap: anywhere; }
   .fig .s .dot { padding: 0 5px; }
   .fig .s a.att { color: var(--red); }
   @media (max-width: 1000px) {
@@ -580,20 +581,17 @@ function renderSummary() {
     P.waitingForRunner ? `${count(P.waitingForRunner, "worker")} waiting for a runner` : null,
   ].filter(Boolean);
   fig("fig-progress", running.length ? running.join("") : '<span class="none">Nothing running</span>',
-    progressSub.length ? progressSub.join(dot) : "No workers or CI running right now", running.length ? "blue" : null);
+    progressSub.length ? progressSub.join(dot) : running.length ? "" : "No workers or CI running right now", running.length ? "blue" : null);
 
   const N = S.needsYou;
-  const SHOWN = 3;
   const needsValue = N.blocking
     ? `${N.count} <small>${count(N.blocking, "problem")}${N.review ? `, ${N.review} to review` : ""}</small>`
     : `${N.count} <small>${count(N.review, "PR")} to review</small>`;
-  // Problems are listed one by one (at most three, the rest in a tooltip); reviews share one phrase so every PR keeps its link.
+  // Every entry is its own drawer link, never truncated: each problem by name, then each PR to review by number.
   const problems = N.entries.filter((e) => e.kind === "attention");
   const reviews = N.entries.filter((e) => e.kind === "review");
-  const rest = problems.slice(SHOWN);
   const needsSub = [
-    ...problems.slice(0, SHOWN).map((e) => link(e.open, e.text, "att")),
-    rest.length ? `<span title="${esc(rest.map((e) => e.text).join("\n"))}">+${count(rest.length, "more problem")}</span>` : null,
+    ...problems.map((e) => link(e.open, e.text, "att")),
     reviews.length ? `To review ${reviews.map((e) => link(e.open, `#${e.number}`)).join(", ")}` : null,
   ].filter(Boolean).join(dot);
   fig("fig-needs", N.count ? needsValue : '<span class="none">Nothing</span>',
