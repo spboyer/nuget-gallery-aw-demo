@@ -22,6 +22,12 @@ receivers:
 
 processors:
   batch: {}
+  # gh-aw labels its whole agent run "chat". In the GenAI conventions a run is "invoke_agent",
+  # which is what the Application Insights Agents view counts.
+  transform/genai:
+    error_mode: ignore
+    trace_statements:
+      - 'set(span.attributes["gen_ai.operation.name"], "invoke_agent") where span.name == "gh-aw.agent.agent"'
 
 exporters:
   otlphttp/azuremonitor:
@@ -36,7 +42,7 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [batch]
+      processors: [transform/genai, batch]
       exporters: [otlphttp/azuremonitor]
     metrics:
       receivers: [otlp]

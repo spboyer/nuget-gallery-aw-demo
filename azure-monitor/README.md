@@ -10,7 +10,7 @@ OpenTelemetry Collector (Azure Container Apps, VNet-injected)
    │  managed identity, Monitoring Metrics Publisher
    ▼
 Data collection endpoint + rule
-   ├─ traces  → Log Analytics (OTelSpans, OTelResources) → Application Insights, workbook
+   ├─ traces  → Log Analytics (OTelSpans, OTelResources) → Application Insights (Agents view), workbook
    └─ metrics → Azure Monitor workspace
 ```
 
@@ -81,6 +81,18 @@ Filter on these resource attributes:
 | `aw.factory.issue` | The issue number (worker only) |
 
 The Copilot CLI inside the agent firewall does not export its own spans, because gh-aw keeps the OTLP endpoint and headers out of the sandbox. Model and tool activity reaches Azure Monitor through the agent job span, the token and tool metrics, and the MCP gateway.
+
+## The Application Insights Agents view
+
+The **Agents** blade on the Application Insights resource lists each agent with its invocations, tokens, tool calls, model usage and errors. It counts spans whose `gen_ai.operation.name` is `invoke_agent`. gh-aw labels its whole agent run `chat`, so the collector's `transform/genai` processor relabels the `gh-aw.agent.agent` span as `invoke_agent`. The span keeps its name, and the workbook does not read that attribute. Only spans that pass through the collector after the change carry the new label.
+
+Validate a collector change before you deploy it:
+
+```sh
+docker run --rm -e INGEST_TOKEN=x -e AZURE_CLIENT_ID=00000000-0000-0000-0000-000000000000 \
+  -e TRACES_URL=https://example.invalid/v1/traces -e METRICS_URL=https://example.invalid/v1/metrics \
+  -v "$PWD/azure-monitor/infra:/cfg:ro" otel/opentelemetry-collector-contrib:0.167.0 validate --config=/cfg/collector.yaml
+```
 
 ## The workbook
 
