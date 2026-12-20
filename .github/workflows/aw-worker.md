@@ -37,6 +37,20 @@ timeout-minutes: 30
 # runs, so this per-run cap is the worker's real limit.
 max-ai-credits: 60
 
+imports:
+  - shared/azure-monitor-otel.md
+
+# gh-aw only wires workload-identity from the main workflow, not imports.
+observability:
+  otlp:
+    workload-identity:
+      provider: azure
+      azure-tenant-id: ${{ vars.AZURE_TENANT_ID }}
+      azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
+      azure-cloud: public
+    resource-attributes:
+      aw.factory.issue: ${{ inputs.issue_number }}
+
 # The .NET CLI first-run NuGet migration needs a writable XDG_RUNTIME_DIR
 # inside the agent sandbox; the pre-agent step creates it.
 env:
