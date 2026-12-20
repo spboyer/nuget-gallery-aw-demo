@@ -26,7 +26,8 @@ const spansFunction = `OTelSpans
     OutputTokens = tolong(a["gen_ai.usage.output_tokens"]),
     CacheReadTokens = tolong(a["gen_ai.usage.cache_read.input_tokens"]),
     Turns = tolong(a["gh-aw.turns"]),
-    AgentConclusion = tostring(a["gh-aw.agent.conclusion"]),
+    Status = coalesce(tostring(a["gh-aw.agent.conclusion"]), tostring(a["gh-aw.run.status"])),
+    ActionMinutes = todouble(a["gh-aw.action_minutes"]),
     Errors = tolong(coalesce(a["gh-aw.error.count"], a["gh-aw.error_count"])),
     PermissionDenied = tolong(a["gh-aw.permission_denied_count"]),
     FirewallBlocked = tolong(a["gh-aw.firewall.blocked_requests"]),
@@ -36,21 +37,28 @@ const spansFunction = `OTelSpans
     BudgetExceeded = tobool(a["gh-aw.max_ai_credits_exceeded"]),
     ExportErrors = tolong(a["gh-aw.otlp.export_errors"]),
     EpisodeId = coalesce(tostring(a["gh-aw.episode.id"]), tostring(r["gh-aw.episode.id"])),
+    ParentRunId = extract(@"^(\\d+)-", 1, coalesce(tostring(a["gh-aw.hop.parent_id"]), tostring(r["gh-aw.hop.parent_id"]))),
     StartTime = EndTime - totimespan(DurationMs * 1ms)
 | where isnotempty(RunId)
 | extend RunUrl = strcat("https://github.com/", Repo, "/actions/runs/", RunId)`;
 
-// One row per workflow run. Cost fields are emitted once per cost-owning job, so sums are run totals.
+// One row per workflow run. gh-aw.aic is emitted once per cost-owning job (agent and threat
+// detection), so the sums are run totals. Turns, tool calls and errors repeat on several
+// conclusion spans, so they take the max.
 const runs = `AwFactorySpans
 | where TimeGenerated {TimeRange}
 | summarize Start = min(StartTime), End = max(EndTime),
     Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),
     Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),
-    Model = take_anyif(Model, isnotempty(Model)), Conclusion = take_anyif(AgentConclusion, isnotempty(AgentConclusion)),
-    AIC = sum(Aic), InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),
-    Turns = sum(Turns), ToolCalls = sum(ToolCalls), Errors = sum(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),
+    ParentRunId = take_anyif(ParentRunId, isnotempty(ParentRunId)),
+    Model = take_anyif(Model, Job == "agent" and isnotempty(Model)), Conclusion = take_anyif(Status, isnotempty(Status)),
+    AgentAIC = sumif(Aic, Job == "agent"), DetectionAIC = sumif(Aic, Job == "detection"), AIC = sum(Aic),
+    InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),
+    Turns = max(Turns), ToolCalls = max(ToolCalls), Errors = max(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),
     Spans = count() by RunId, RunUrl
-| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2)`;
+| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2), AgentAIC = round(AgentAIC, 2), DetectionAIC = round(DetectionAIC, 2)
+| extend Delivered = case(isempty(Conclusion), "Running", Outputs has "create_pull_request", "Pull request",
+    Outputs has "create_issue", "Issues", Outputs has "add_comment", "Comment only", "Nothing")`;
 
 const tabs = [
   { id: 'moving', label: "What's moving" },
@@ -67,7 +75,8 @@ const panels = [
     viz: 'tiles',
     query: `${runs}
 | summarize Runs = dcount(RunId), ['Agent runs'] = dcountif(RunId, isnotempty(Model)), ['AI credits'] = round(sum(AIC), 1),
-    ['Tokens (M)'] = round(sum(InputTokens + OutputTokens) / 1e6, 2), ['Not successful'] = countif(isnotempty(Conclusion) and Conclusion != "success")
+    ['Tokens (M)'] = round(sum(InputTokens + OutputTokens) / 1e6, 2), ['Pull requests'] = countif(Delivered == "Pull request"),
+    ['Comment only'] = countif(Delivered == "Comment only"), ['Not successful'] = countif(isnotempty(Conclusion) and Conclusion != "success")
 | evaluate narrow()
 | project Metric = Column, Value = todouble(Value)`,
   },
@@ -76,7 +85,7 @@ const panels = [
     title: 'Runs, newest first',
     viz: 'table',
     query: `${runs}
-| project Start, Workflow, Cycle, Issue, Ref, Model, Conclusion, Minutes, AIC, Outputs, RunUrl
+| project Start, Workflow, Cycle, Issue, Ref, Model, Conclusion, Delivered, Minutes, AIC, RunUrl
 | order by Start desc`,
   },
   {
@@ -109,8 +118,17 @@ const panels = [
     viz: 'table',
     query: `${runs}
 | where isnotempty(Model)
-| project Start, Workflow, Issue, Model, AIC, InputTokens, OutputTokens, CacheReadTokens, Turns, ToolCalls, Minutes, RunUrl
+| project Start, Workflow, Issue, Model, AgentAIC, DetectionAIC, AIC, InputTokens, OutputTokens, CacheReadTokens, Turns, Minutes, RunUrl
 | order by Start desc`,
+  },
+  {
+    tab: 'when',
+    title: 'Cycle tree: intake and the workers it dispatched',
+    viz: 'table',
+    tree: true,
+    query: `${runs}
+| project Id = RunId, Parent = ParentRunId, Workflow, Cycle, Issue, Conclusion, Delivered, Start, Minutes, AIC, Outputs, RunUrl
+| order by Start asc`,
   },
   {
     tab: 'when',
@@ -139,11 +157,11 @@ const panels = [
   },
   {
     tab: 'attention',
-    title: 'Runs that did not succeed',
+    title: 'Runs that failed or delivered no change',
     viz: 'table',
     query: `${runs}
-| where isnotempty(Conclusion) and Conclusion != "success" or Errors > 0
-| project Start, Workflow, Issue, Conclusion, Errors, AIC, RunUrl
+| where isnotempty(Conclusion) and Conclusion != "success" or Errors > 0 or Delivered == "Comment only"
+| project Start, Workflow, Issue, Conclusion, Delivered, Errors, AIC, RunUrl
 | order by Start desc`,
   },
   {
@@ -152,8 +170,10 @@ const panels = [
     viz: 'table',
     query: `AwFactorySpans
 | where TimeGenerated {TimeRange}
-| summarize PermissionDenied = sum(PermissionDenied), FirewallBlocked = sum(FirewallBlocked), FailedToolCalls = sum(FailedToolCalls),
-    BudgetExceeded = countif(BudgetExceeded), ExportErrors = sum(ExportErrors), FailedSpans = countif(Success == false) by Workflow`,
+| summarize PermissionDenied = max(PermissionDenied), FirewallBlocked = max(FirewallBlocked), FailedToolCalls = max(FailedToolCalls),
+    BudgetExceeded = max(toint(BudgetExceeded)), ExportErrors = max(ExportErrors), FailedSpans = countif(Success == false) by Workflow, RunId
+| summarize Runs = count(), PermissionDenied = sum(PermissionDenied), FirewallBlocked = sum(FirewallBlocked), FailedToolCalls = sum(FailedToolCalls),
+    BudgetExceeded = sum(BudgetExceeded), ExportErrors = sum(ExportErrors), FailedSpans = sum(FailedSpans) by Workflow`,
   },
   {
     tab: 'fresh',
@@ -187,9 +207,19 @@ function panelItem(panel, index) {
   };
   if (panel.viz === 'table') {
     content.gridSettings = {
-      formatters: [linkColumn, barColumn('Minutes', 'blue'), barColumn('AIC', 'orange'), barColumn('Seconds', 'blue')],
+      formatters: [
+        linkColumn,
+        barColumn('Minutes', 'blue'),
+        barColumn('AIC', 'orange'),
+        barColumn('Seconds', 'blue'),
+        { columnMatch: 'Id', formatter: 5 },
+        { columnMatch: 'Parent', formatter: 5 },
+      ],
       filter: true,
     };
+    if (panel.tree) {
+      content.gridSettings.hierarchySettings = { idColumn: 'Id', parentColumn: 'Parent', treeType: 0, expanderColumn: 'Workflow', expandTopLevel: true };
+    }
   }
   if (panel.viz === 'tiles') {
     content.tileSettings = {
@@ -285,10 +315,11 @@ function runQuery(workspaceId, kql) {
 
 function verify(workspaceId) {
   if (!workspaceId) throw new Error('usage: node workbook.cjs verify <workspaceId>');
-  const prelude = `let AwFactorySpans = view () {\n${spansFunction}\n};\n`;
+  // Test the generated function body, not the deployed one, under a name that can't collide with it.
+  const prelude = `let AwFactorySpansUnderTest = view () {\n${spansFunction}\n};\n`;
   let failed = 0;
   for (const panel of panels) {
-    const kql = prelude + panel.query.replaceAll('{TimeRange}', '> ago(7d)');
+    const kql = prelude + panel.query.replaceAll('AwFactorySpans', 'AwFactorySpansUnderTest').replaceAll('{TimeRange}', '> ago(7d)');
     try {
       const table = runQuery(workspaceId, kql);
       console.log(`ok    ${String(table.rows.length).padStart(4)} rows  [${panel.tab}] ${panel.title}`);

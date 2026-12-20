@@ -107,7 +107,7 @@
       "type": 3,
       "content": {
         "version": "KqlItem/1.0",
-        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    Model = take_anyif(Model, isnotempty(Model)), Conclusion = take_anyif(AgentConclusion, isnotempty(AgentConclusion)),\n    AIC = sum(Aic), InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = sum(Turns), ToolCalls = sum(ToolCalls), Errors = sum(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2)\n| summarize Runs = dcount(RunId), ['Agent runs'] = dcountif(RunId, isnotempty(Model)), ['AI credits'] = round(sum(AIC), 1),\n    ['Tokens (M)'] = round(sum(InputTokens + OutputTokens) / 1e6, 2), ['Not successful'] = countif(isnotempty(Conclusion) and Conclusion != \"success\")\n| evaluate narrow()\n| project Metric = Column, Value = todouble(Value)",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    ParentRunId = take_anyif(ParentRunId, isnotempty(ParentRunId)),\n    Model = take_anyif(Model, Job == \"agent\" and isnotempty(Model)), Conclusion = take_anyif(Status, isnotempty(Status)),\n    AgentAIC = sumif(Aic, Job == \"agent\"), DetectionAIC = sumif(Aic, Job == \"detection\"), AIC = sum(Aic),\n    InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = max(Turns), ToolCalls = max(ToolCalls), Errors = max(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2), AgentAIC = round(AgentAIC, 2), DetectionAIC = round(DetectionAIC, 2)\n| extend Delivered = case(isempty(Conclusion), \"Running\", Outputs has \"create_pull_request\", \"Pull request\",\n    Outputs has \"create_issue\", \"Issues\", Outputs has \"add_comment\", \"Comment only\", \"Nothing\")\n| summarize Runs = dcount(RunId), ['Agent runs'] = dcountif(RunId, isnotempty(Model)), ['AI credits'] = round(sum(AIC), 1),\n    ['Tokens (M)'] = round(sum(InputTokens + OutputTokens) / 1e6, 2), ['Pull requests'] = countif(Delivered == \"Pull request\"),\n    ['Comment only'] = countif(Delivered == \"Comment only\"), ['Not successful'] = countif(isnotempty(Conclusion) and Conclusion != \"success\")\n| evaluate narrow()\n| project Metric = Column, Value = todouble(Value)",
         "size": 1,
         "title": "Factory totals",
         "timeContextFromParameter": "TimeRange",
@@ -147,7 +147,7 @@
       "type": 3,
       "content": {
         "version": "KqlItem/1.0",
-        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    Model = take_anyif(Model, isnotempty(Model)), Conclusion = take_anyif(AgentConclusion, isnotempty(AgentConclusion)),\n    AIC = sum(Aic), InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = sum(Turns), ToolCalls = sum(ToolCalls), Errors = sum(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2)\n| project Start, Workflow, Cycle, Issue, Ref, Model, Conclusion, Minutes, AIC, Outputs, RunUrl\n| order by Start desc",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    ParentRunId = take_anyif(ParentRunId, isnotempty(ParentRunId)),\n    Model = take_anyif(Model, Job == \"agent\" and isnotempty(Model)), Conclusion = take_anyif(Status, isnotempty(Status)),\n    AgentAIC = sumif(Aic, Job == \"agent\"), DetectionAIC = sumif(Aic, Job == \"detection\"), AIC = sum(Aic),\n    InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = max(Turns), ToolCalls = max(ToolCalls), Errors = max(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2), AgentAIC = round(AgentAIC, 2), DetectionAIC = round(DetectionAIC, 2)\n| extend Delivered = case(isempty(Conclusion), \"Running\", Outputs has \"create_pull_request\", \"Pull request\",\n    Outputs has \"create_issue\", \"Issues\", Outputs has \"add_comment\", \"Comment only\", \"Nothing\")\n| project Start, Workflow, Cycle, Issue, Ref, Model, Conclusion, Delivered, Minutes, AIC, RunUrl\n| order by Start desc",
         "size": 0,
         "title": "Runs, newest first",
         "timeContextFromParameter": "TimeRange",
@@ -184,6 +184,14 @@
               "formatOptions": {
                 "palette": "blue"
               }
+            },
+            {
+              "columnMatch": "Id",
+              "formatter": 5
+            },
+            {
+              "columnMatch": "Parent",
+              "formatter": 5
             }
           ],
           "filter": true
@@ -201,7 +209,7 @@
       "type": 3,
       "content": {
         "version": "KqlItem/1.0",
-        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    Model = take_anyif(Model, isnotempty(Model)), Conclusion = take_anyif(AgentConclusion, isnotempty(AgentConclusion)),\n    AIC = sum(Aic), InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = sum(Turns), ToolCalls = sum(ToolCalls), Errors = sum(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2)\n| summarize AIC = round(sum(AIC), 2) by Workflow\n| order by AIC desc",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    ParentRunId = take_anyif(ParentRunId, isnotempty(ParentRunId)),\n    Model = take_anyif(Model, Job == \"agent\" and isnotempty(Model)), Conclusion = take_anyif(Status, isnotempty(Status)),\n    AgentAIC = sumif(Aic, Job == \"agent\"), DetectionAIC = sumif(Aic, Job == \"detection\"), AIC = sum(Aic),\n    InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = max(Turns), ToolCalls = max(ToolCalls), Errors = max(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2), AgentAIC = round(AgentAIC, 2), DetectionAIC = round(DetectionAIC, 2)\n| extend Delivered = case(isempty(Conclusion), \"Running\", Outputs has \"create_pull_request\", \"Pull request\",\n    Outputs has \"create_issue\", \"Issues\", Outputs has \"add_comment\", \"Comment only\", \"Nothing\")\n| summarize AIC = round(sum(AIC), 2) by Workflow\n| order by AIC desc",
         "size": 1,
         "title": "AI credits by workflow",
         "timeContextFromParameter": "TimeRange",
@@ -221,7 +229,7 @@
       "type": 3,
       "content": {
         "version": "KqlItem/1.0",
-        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    Model = take_anyif(Model, isnotempty(Model)), Conclusion = take_anyif(AgentConclusion, isnotempty(AgentConclusion)),\n    AIC = sum(Aic), InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = sum(Turns), ToolCalls = sum(ToolCalls), Errors = sum(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2)\n| where isnotempty(Model)\n| summarize AIC = round(sum(AIC), 2) by Model",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    ParentRunId = take_anyif(ParentRunId, isnotempty(ParentRunId)),\n    Model = take_anyif(Model, Job == \"agent\" and isnotempty(Model)), Conclusion = take_anyif(Status, isnotempty(Status)),\n    AgentAIC = sumif(Aic, Job == \"agent\"), DetectionAIC = sumif(Aic, Job == \"detection\"), AIC = sum(Aic),\n    InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = max(Turns), ToolCalls = max(ToolCalls), Errors = max(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2), AgentAIC = round(AgentAIC, 2), DetectionAIC = round(DetectionAIC, 2)\n| extend Delivered = case(isempty(Conclusion), \"Running\", Outputs has \"create_pull_request\", \"Pull request\",\n    Outputs has \"create_issue\", \"Issues\", Outputs has \"add_comment\", \"Comment only\", \"Nothing\")\n| where isnotempty(Model)\n| summarize AIC = round(sum(AIC), 2) by Model",
         "size": 1,
         "title": "AI credits by model",
         "timeContextFromParameter": "TimeRange",
@@ -241,7 +249,7 @@
       "type": 3,
       "content": {
         "version": "KqlItem/1.0",
-        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    Model = take_anyif(Model, isnotempty(Model)), Conclusion = take_anyif(AgentConclusion, isnotempty(AgentConclusion)),\n    AIC = sum(Aic), InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = sum(Turns), ToolCalls = sum(ToolCalls), Errors = sum(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2)\n| extend Cycle = iff(isempty(Cycle), \"(none)\", Cycle)\n| summarize AIC = round(sum(AIC), 2) by Cycle, Workflow",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    ParentRunId = take_anyif(ParentRunId, isnotempty(ParentRunId)),\n    Model = take_anyif(Model, Job == \"agent\" and isnotempty(Model)), Conclusion = take_anyif(Status, isnotempty(Status)),\n    AgentAIC = sumif(Aic, Job == \"agent\"), DetectionAIC = sumif(Aic, Job == \"detection\"), AIC = sum(Aic),\n    InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = max(Turns), ToolCalls = max(ToolCalls), Errors = max(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2), AgentAIC = round(AgentAIC, 2), DetectionAIC = round(DetectionAIC, 2)\n| extend Delivered = case(isempty(Conclusion), \"Running\", Outputs has \"create_pull_request\", \"Pull request\",\n    Outputs has \"create_issue\", \"Issues\", Outputs has \"add_comment\", \"Comment only\", \"Nothing\")\n| extend Cycle = iff(isempty(Cycle), \"(none)\", Cycle)\n| summarize AIC = round(sum(AIC), 2) by Cycle, Workflow",
         "size": 1,
         "title": "AI credits by cycle",
         "timeContextFromParameter": "TimeRange",
@@ -261,7 +269,7 @@
       "type": 3,
       "content": {
         "version": "KqlItem/1.0",
-        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    Model = take_anyif(Model, isnotempty(Model)), Conclusion = take_anyif(AgentConclusion, isnotempty(AgentConclusion)),\n    AIC = sum(Aic), InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = sum(Turns), ToolCalls = sum(ToolCalls), Errors = sum(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2)\n| where isnotempty(Model)\n| project Start, Workflow, Issue, Model, AIC, InputTokens, OutputTokens, CacheReadTokens, Turns, ToolCalls, Minutes, RunUrl\n| order by Start desc",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    ParentRunId = take_anyif(ParentRunId, isnotempty(ParentRunId)),\n    Model = take_anyif(Model, Job == \"agent\" and isnotempty(Model)), Conclusion = take_anyif(Status, isnotempty(Status)),\n    AgentAIC = sumif(Aic, Job == \"agent\"), DetectionAIC = sumif(Aic, Job == \"detection\"), AIC = sum(Aic),\n    InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = max(Turns), ToolCalls = max(ToolCalls), Errors = max(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2), AgentAIC = round(AgentAIC, 2), DetectionAIC = round(DetectionAIC, 2)\n| extend Delivered = case(isempty(Conclusion), \"Running\", Outputs has \"create_pull_request\", \"Pull request\",\n    Outputs has \"create_issue\", \"Issues\", Outputs has \"add_comment\", \"Comment only\", \"Nothing\")\n| where isnotempty(Model)\n| project Start, Workflow, Issue, Model, AgentAIC, DetectionAIC, AIC, InputTokens, OutputTokens, CacheReadTokens, Turns, Minutes, RunUrl\n| order by Start desc",
         "size": 0,
         "title": "Cost per run",
         "timeContextFromParameter": "TimeRange",
@@ -298,6 +306,14 @@
               "formatOptions": {
                 "palette": "blue"
               }
+            },
+            {
+              "columnMatch": "Id",
+              "formatter": 5
+            },
+            {
+              "columnMatch": "Parent",
+              "formatter": 5
             }
           ],
           "filter": true
@@ -310,6 +326,75 @@
       },
       "customWidth": "100",
       "name": "panel-5"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    ParentRunId = take_anyif(ParentRunId, isnotempty(ParentRunId)),\n    Model = take_anyif(Model, Job == \"agent\" and isnotempty(Model)), Conclusion = take_anyif(Status, isnotempty(Status)),\n    AgentAIC = sumif(Aic, Job == \"agent\"), DetectionAIC = sumif(Aic, Job == \"detection\"), AIC = sum(Aic),\n    InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = max(Turns), ToolCalls = max(ToolCalls), Errors = max(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2), AgentAIC = round(AgentAIC, 2), DetectionAIC = round(DetectionAIC, 2)\n| extend Delivered = case(isempty(Conclusion), \"Running\", Outputs has \"create_pull_request\", \"Pull request\",\n    Outputs has \"create_issue\", \"Issues\", Outputs has \"add_comment\", \"Comment only\", \"Nothing\")\n| project Id = RunId, Parent = ParentRunId, Workflow, Cycle, Issue, Conclusion, Delivered, Start, Minutes, AIC, Outputs, RunUrl\n| order by Start asc",
+        "size": 0,
+        "title": "Cycle tree: intake and the workers it dispatched",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "table",
+        "gridSettings": {
+          "formatters": [
+            {
+              "columnMatch": "RunUrl",
+              "formatter": 7,
+              "formatOptions": {
+                "linkTarget": "Url",
+                "linkLabel": "Run"
+              }
+            },
+            {
+              "columnMatch": "Minutes",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "blue"
+              }
+            },
+            {
+              "columnMatch": "AIC",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "orange"
+              }
+            },
+            {
+              "columnMatch": "Seconds",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "blue"
+              }
+            },
+            {
+              "columnMatch": "Id",
+              "formatter": 5
+            },
+            {
+              "columnMatch": "Parent",
+              "formatter": 5
+            }
+          ],
+          "filter": true,
+          "hierarchySettings": {
+            "idColumn": "Id",
+            "parentColumn": "Parent",
+            "treeType": 0,
+            "expanderColumn": "Workflow",
+            "expandTopLevel": true
+          }
+        }
+      },
+      "conditionalVisibility": {
+        "parameterName": "tab",
+        "comparison": "isEqualTo",
+        "value": "when"
+      },
+      "customWidth": "100",
+      "name": "panel-6"
     },
     {
       "type": 3,
@@ -329,13 +414,13 @@
         "value": "when"
       },
       "customWidth": "100",
-      "name": "panel-6"
+      "name": "panel-7"
     },
     {
       "type": 3,
       "content": {
         "version": "KqlItem/1.0",
-        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    Model = take_anyif(Model, isnotempty(Model)), Conclusion = take_anyif(AgentConclusion, isnotempty(AgentConclusion)),\n    AIC = sum(Aic), InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = sum(Turns), ToolCalls = sum(ToolCalls), Errors = sum(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2)\n| project Start, End, Minutes, Workflow, Cycle, Issue, Conclusion, Spans, RunUrl\n| order by Start asc",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    ParentRunId = take_anyif(ParentRunId, isnotempty(ParentRunId)),\n    Model = take_anyif(Model, Job == \"agent\" and isnotempty(Model)), Conclusion = take_anyif(Status, isnotempty(Status)),\n    AgentAIC = sumif(Aic, Job == \"agent\"), DetectionAIC = sumif(Aic, Job == \"detection\"), AIC = sum(Aic),\n    InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = max(Turns), ToolCalls = max(ToolCalls), Errors = max(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2), AgentAIC = round(AgentAIC, 2), DetectionAIC = round(DetectionAIC, 2)\n| extend Delivered = case(isempty(Conclusion), \"Running\", Outputs has \"create_pull_request\", \"Pull request\",\n    Outputs has \"create_issue\", \"Issues\", Outputs has \"add_comment\", \"Comment only\", \"Nothing\")\n| project Start, End, Minutes, Workflow, Cycle, Issue, Conclusion, Spans, RunUrl\n| order by Start asc",
         "size": 0,
         "title": "Run timeline",
         "timeContextFromParameter": "TimeRange",
@@ -372,6 +457,14 @@
               "formatOptions": {
                 "palette": "blue"
               }
+            },
+            {
+              "columnMatch": "Id",
+              "formatter": 5
+            },
+            {
+              "columnMatch": "Parent",
+              "formatter": 5
             }
           ],
           "filter": true
@@ -383,7 +476,7 @@
         "value": "when"
       },
       "customWidth": "100",
-      "name": "panel-7"
+      "name": "panel-8"
     },
     {
       "type": 3,
@@ -426,6 +519,14 @@
               "formatOptions": {
                 "palette": "blue"
               }
+            },
+            {
+              "columnMatch": "Id",
+              "formatter": 5
+            },
+            {
+              "columnMatch": "Parent",
+              "formatter": 5
             }
           ],
           "filter": true
@@ -437,15 +538,15 @@
         "value": "when"
       },
       "customWidth": "100",
-      "name": "panel-8"
+      "name": "panel-9"
     },
     {
       "type": 3,
       "content": {
         "version": "KqlItem/1.0",
-        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    Model = take_anyif(Model, isnotempty(Model)), Conclusion = take_anyif(AgentConclusion, isnotempty(AgentConclusion)),\n    AIC = sum(Aic), InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = sum(Turns), ToolCalls = sum(ToolCalls), Errors = sum(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2)\n| where isnotempty(Conclusion) and Conclusion != \"success\" or Errors > 0\n| project Start, Workflow, Issue, Conclusion, Errors, AIC, RunUrl\n| order by Start desc",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    ParentRunId = take_anyif(ParentRunId, isnotempty(ParentRunId)),\n    Model = take_anyif(Model, Job == \"agent\" and isnotempty(Model)), Conclusion = take_anyif(Status, isnotempty(Status)),\n    AgentAIC = sumif(Aic, Job == \"agent\"), DetectionAIC = sumif(Aic, Job == \"detection\"), AIC = sum(Aic),\n    InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = max(Turns), ToolCalls = max(ToolCalls), Errors = max(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2), AgentAIC = round(AgentAIC, 2), DetectionAIC = round(DetectionAIC, 2)\n| extend Delivered = case(isempty(Conclusion), \"Running\", Outputs has \"create_pull_request\", \"Pull request\",\n    Outputs has \"create_issue\", \"Issues\", Outputs has \"add_comment\", \"Comment only\", \"Nothing\")\n| where isnotempty(Conclusion) and Conclusion != \"success\" or Errors > 0 or Delivered == \"Comment only\"\n| project Start, Workflow, Issue, Conclusion, Delivered, Errors, AIC, RunUrl\n| order by Start desc",
         "size": 0,
-        "title": "Runs that did not succeed",
+        "title": "Runs that failed or delivered no change",
         "timeContextFromParameter": "TimeRange",
         "queryType": 0,
         "resourceType": "microsoft.operationalinsights/workspaces",
@@ -480,6 +581,14 @@
               "formatOptions": {
                 "palette": "blue"
               }
+            },
+            {
+              "columnMatch": "Id",
+              "formatter": 5
+            },
+            {
+              "columnMatch": "Parent",
+              "formatter": 5
             }
           ],
           "filter": true
@@ -491,13 +600,13 @@
         "value": "attention"
       },
       "customWidth": "100",
-      "name": "panel-9"
+      "name": "panel-10"
     },
     {
       "type": 3,
       "content": {
         "version": "KqlItem/1.0",
-        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize PermissionDenied = sum(PermissionDenied), FirewallBlocked = sum(FirewallBlocked), FailedToolCalls = sum(FailedToolCalls),\n    BudgetExceeded = countif(BudgetExceeded), ExportErrors = sum(ExportErrors), FailedSpans = countif(Success == false) by Workflow",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize PermissionDenied = max(PermissionDenied), FirewallBlocked = max(FirewallBlocked), FailedToolCalls = max(FailedToolCalls),\n    BudgetExceeded = max(toint(BudgetExceeded)), ExportErrors = max(ExportErrors), FailedSpans = countif(Success == false) by Workflow, RunId\n| summarize Runs = count(), PermissionDenied = sum(PermissionDenied), FirewallBlocked = sum(FirewallBlocked), FailedToolCalls = sum(FailedToolCalls),\n    BudgetExceeded = sum(BudgetExceeded), ExportErrors = sum(ExportErrors), FailedSpans = sum(FailedSpans) by Workflow",
         "size": 0,
         "title": "Guardrail signals",
         "timeContextFromParameter": "TimeRange",
@@ -534,6 +643,14 @@
               "formatOptions": {
                 "palette": "blue"
               }
+            },
+            {
+              "columnMatch": "Id",
+              "formatter": 5
+            },
+            {
+              "columnMatch": "Parent",
+              "formatter": 5
             }
           ],
           "filter": true
@@ -545,7 +662,7 @@
         "value": "attention"
       },
       "customWidth": "100",
-      "name": "panel-10"
+      "name": "panel-11"
     },
     {
       "type": 3,
@@ -588,6 +705,14 @@
               "formatOptions": {
                 "palette": "blue"
               }
+            },
+            {
+              "columnMatch": "Id",
+              "formatter": 5
+            },
+            {
+              "columnMatch": "Parent",
+              "formatter": 5
             }
           ],
           "filter": true
@@ -599,7 +724,7 @@
         "value": "fresh"
       },
       "customWidth": "100",
-      "name": "panel-11"
+      "name": "panel-12"
     }
   ],
   "fallbackResourceIds": [

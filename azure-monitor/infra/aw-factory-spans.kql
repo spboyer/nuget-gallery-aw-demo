@@ -14,7 +14,8 @@ OTelSpans
     OutputTokens = tolong(a["gen_ai.usage.output_tokens"]),
     CacheReadTokens = tolong(a["gen_ai.usage.cache_read.input_tokens"]),
     Turns = tolong(a["gh-aw.turns"]),
-    AgentConclusion = tostring(a["gh-aw.agent.conclusion"]),
+    Status = coalesce(tostring(a["gh-aw.agent.conclusion"]), tostring(a["gh-aw.run.status"])),
+    ActionMinutes = todouble(a["gh-aw.action_minutes"]),
     Errors = tolong(coalesce(a["gh-aw.error.count"], a["gh-aw.error_count"])),
     PermissionDenied = tolong(a["gh-aw.permission_denied_count"]),
     FirewallBlocked = tolong(a["gh-aw.firewall.blocked_requests"]),
@@ -24,6 +25,7 @@ OTelSpans
     BudgetExceeded = tobool(a["gh-aw.max_ai_credits_exceeded"]),
     ExportErrors = tolong(a["gh-aw.otlp.export_errors"]),
     EpisodeId = coalesce(tostring(a["gh-aw.episode.id"]), tostring(r["gh-aw.episode.id"])),
+    ParentRunId = extract(@"^(\d+)-", 1, coalesce(tostring(a["gh-aw.hop.parent_id"]), tostring(r["gh-aw.hop.parent_id"]))),
     StartTime = EndTime - totimespan(DurationMs * 1ms)
 | where isnotempty(RunId)
 | extend RunUrl = strcat("https://github.com/", Repo, "/actions/runs/", RunId)

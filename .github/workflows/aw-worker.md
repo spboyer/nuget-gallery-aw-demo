@@ -82,6 +82,10 @@ steps:
             branch_prefix: "modernize/\($cycle)-i\(.number)-p",
             line_budget: ($cfg.lineBudget // $cfg.canvas.lineBudget // 400), max_parts: ($cfg.maxParts // 4)}' > /tmp/gh-aw/work-item.json
       jq 'del(.body)' /tmp/gh-aw/work-item.json
+  - name: Fetch the main base
+    # Parts start from main. A run on another ref (for example azure-monitor) only checks out that ref.
+    if: github.ref != 'refs/heads/main'
+    run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/heads/main
   - uses: actions/setup-dotnet@v6
     with:
       global-json-file: global.json
