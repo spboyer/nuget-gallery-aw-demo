@@ -1,23 +1,20 @@
-// Azure Monitor for the Agentic Workflow Factory: native OTLP ingestion from gh-aw.
-// gh-aw exports spans and metrics over OTLP/HTTP with a GitHub OIDC token exchanged for an
-// Entra token (workload identity), so the repository needs no Azure secret.
+// Azure Monitor for the Agentic Workflow Factory.
+// gh-aw exports spans and metrics over OTLP/HTTP to an OpenTelemetry Collector on Azure Container
+// Apps, authenticated with a shared bearer token. The collector forwards to the data collection rule
+// with a managed identity. See collector.yaml for why workflows don't federate with Entra directly.
 //   az group create -n rg-aw-factory-monitor -l eastus2
-//   az deployment group create -g rg-aw-factory-monitor -f azure-monitor/infra/main.bicep
+//   az deployment group create -g rg-aw-factory-monitor -f azure-monitor/infra/main.bicep -p ingestToken=<random>
 targetScope = 'resourceGroup'
 
 param location string = resourceGroup().location
 param namePrefix string = 'awfactory'
-@description('Repository allowed to publish telemetry, owner/name.')
-param githubRepository string = 'spboyer/nuget-gallery-aw-demo'
-@description('Git refs whose workflow runs may publish telemetry.')
-param githubRefs array = [
-  'refs/heads/azure-monitor'
-  'refs/heads/main'
-]
+@secure()
+@description('Shared bearer token gh-aw sends to the collector. Store "Bearer <token>" as the AW_OTEL_AUTHORIZATION repository secret.')
+param ingestToken string
+param collectorImage string = 'otel/opentelemetry-collector-contrib:0.167.0'
 
 var monitoringMetricsPublisher = '3913510d-42f4-4e42-8a64-420c390055eb'
 var tracesStream = 'Microsoft-OTLP-Traces'
-var logsStream = 'Microsoft-OTLP-Logs'
 var metricsStream = 'Custom-Metrics-Otel'
 
 resource law 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
@@ -120,18 +117,6 @@ resource publisher 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31'
   location: location
 }
 
-// Federated credentials on one identity must be written one at a time.
-@batchSize(1)
-resource federation 'Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials@2023-01-31' = [for (ref, i) in githubRefs: {
-  parent: publisher
-  name: 'github-${i}-${replace(replace(ref, 'refs/heads/', ''), '/', '-')}'
-  properties: {
-    issuer: 'https://token.actions.githubusercontent.com'
-    subject: 'repo:${githubRepository}:ref:${ref}'
-    audiences: [ 'api://AzureADTokenExchange' ]
-  }
-}]
-
 resource publishToDcr 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(dcr.id, publisher.id, monitoringMetricsPublisher)
   scope: dcr
@@ -140,6 +125,118 @@ resource publishToDcr 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     principalId: publisher.properties.principalId
     principalType: 'ServicePrincipal'
   }
+}
+
+var dcrPath = 'datacollectionRules/${dcr.properties.immutableId}/streams'
+var tracesUrl = '${dce.properties.logsIngestion.endpoint}/${dcrPath}/${tracesStream}/otlp/v1/traces'
+var metricsUrl = '${dce.properties.metricsIngestion.endpoint}/${dcrPath}/${metricsStream}/otlp/v1/metrics'
+
+// Tenant policy requires Container Apps environments to be VNet-injected.
+resource collectorNsg 'Microsoft.Network/networkSecurityGroups@2024-01-01' = {
+  name: '${namePrefix}-collector-nsg'
+  location: location
+  properties: {
+    securityRules: [
+      {
+        name: 'allow-otlp-https-in'
+        properties: {
+          priority: 100
+          direction: 'Inbound'
+          access: 'Allow'
+          protocol: 'Tcp'
+          sourceAddressPrefix: 'Internet'
+          sourcePortRange: '*'
+          destinationAddressPrefix: '*'
+          destinationPortRanges: [ '80', '443' ]
+        }
+      }
+    ]
+  }
+}
+
+resource vnet 'Microsoft.Network/virtualNetworks@2024-01-01' = {
+  name: '${namePrefix}-vnet'
+  location: location
+  properties: {
+    addressSpace: { addressPrefixes: [ '10.40.0.0/24' ] }
+    subnets: [
+      {
+        name: 'collector'
+        properties: {
+          addressPrefix: '10.40.0.0/27'
+          defaultOutboundAccess: false
+          networkSecurityGroup: { id: collectorNsg.id }
+          delegations: [
+            { name: 'container-apps', properties: { serviceName: 'Microsoft.App/environments' } }
+          ]
+        }
+      }
+    ]
+  }
+}
+
+resource containerEnv 'Microsoft.App/managedEnvironments@2024-03-01' = {
+  name: '${namePrefix}-cae'
+  location: location
+  properties: {
+    vnetConfiguration: {
+      infrastructureSubnetId: vnet.properties.subnets[0].id
+      internal: false
+    }
+    workloadProfiles: [
+      { name: 'Consumption', workloadProfileType: 'Consumption' }
+    ]
+    appLogsConfiguration: {
+      destination: 'log-analytics'
+      logAnalyticsConfiguration: {
+        customerId: law.properties.customerId
+        sharedKey: law.listKeys().primarySharedKey
+      }
+    }
+  }
+}
+
+resource collector 'Microsoft.App/containerApps@2024-03-01' = {
+  name: '${namePrefix}-otelcol'
+  location: location
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: { '${publisher.id}': {} }
+  }
+  properties: {
+    managedEnvironmentId: containerEnv.id
+    workloadProfileName: 'Consumption'
+    configuration: {
+      ingress: {
+        external: true
+        targetPort: 4318
+        transport: 'http'
+      }
+      secrets: [
+        { name: 'ingest-token', value: ingestToken }
+      ]
+    }
+    template: {
+      containers: [
+        {
+          name: 'otelcol'
+          image: collectorImage
+          args: [ '--config=env:OTELCOL_CONFIG' ]
+          resources: { cpu: json('0.25'), memory: '0.5Gi' }
+          env: [
+            { name: 'OTELCOL_CONFIG', value: loadTextContent('collector.yaml') }
+            { name: 'INGEST_TOKEN', secretRef: 'ingest-token' }
+            { name: 'AZURE_CLIENT_ID', value: publisher.properties.clientId }
+            { name: 'TRACES_URL', value: tracesUrl }
+            { name: 'METRICS_URL', value: metricsUrl }
+          ]
+        }
+      ]
+      // One warm replica so the first spans of a run never wait on a cold start.
+      scale: { minReplicas: 1, maxReplicas: 1 }
+    }
+  }
+  dependsOn: [ publishToDcr ]
 }
 
 // workbook.json and aw-factory-spans.kql are generated by `node workbook.cjs build`.
@@ -168,13 +265,9 @@ resource workbook 'Microsoft.Insights/workbooks@2023-06-01' = {
   dependsOn: [ spansFunction ]
 }
 
-var dcrPath = 'datacollectionRules/${dcr.properties.immutableId}/streams'
-
-output AZURE_TENANT_ID string = tenant().tenantId
-output AZURE_CLIENT_ID string = publisher.properties.clientId
-output AZURE_MONITOR_OTLP_TRACES_URL string = '${dce.properties.logsIngestion.endpoint}/${dcrPath}/${tracesStream}/otlp/v1/traces'
-output AZURE_MONITOR_OTLP_LOGS_URL string = '${dce.properties.logsIngestion.endpoint}/${dcrPath}/${logsStream}/otlp/v1/logs'
-output AZURE_MONITOR_OTLP_METRICS_URL string = '${dce.properties.metricsIngestion.endpoint}/${dcrPath}/${metricsStream}/otlp/v1/metrics'
+output AW_OTEL_COLLECTOR_URL string = 'https://${collector.properties.configuration.ingress.fqdn}'
+output AZURE_MONITOR_OTLP_TRACES_URL string = tracesUrl
+output AZURE_MONITOR_OTLP_METRICS_URL string = metricsUrl
 output appInsightsName string = appi.name
 output logAnalyticsWorkspaceId string = law.properties.customerId
 output dataCollectionRuleId string = dcr.id

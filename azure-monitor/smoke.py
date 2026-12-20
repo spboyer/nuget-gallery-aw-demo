@@ -1,11 +1,13 @@
-# Sends one span and one metric to the Azure Monitor OTLP endpoints with your Azure CLI login.
-# Proves the DCE, DCR and role assignment before any workflow runs. Needs Monitoring Metrics
-# Publisher on the DCR for your own account.
+# Sends one span and one metric over OTLP/HTTP and exits non-zero if either is rejected.
 #   pip install opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
-#   python azure-monitor/smoke.py "$(gh variable get AZURE_MONITOR_OTLP_TRACES_URL)" "$(gh variable get AZURE_MONITOR_OTLP_METRICS_URL)"
+# Through the collector, the path the workflows use:
+#   OTLP_AUTHORIZATION="Bearer <ingest token>" python azure-monitor/smoke.py <collector>/v1/traces <collector>/v1/metrics
+# Straight to the data collection rule with your Azure CLI login (needs Monitoring Metrics Publisher on the rule):
+#   python azure-monitor/smoke.py <AZURE_MONITOR_OTLP_TRACES_URL> <AZURE_MONITOR_OTLP_METRICS_URL>
 # The span lands in OTelSpans (service aw-smoke-test) within about five minutes.
 import json
 import logging
+import os
 import subprocess
 import sys
 
@@ -20,10 +22,10 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 
 logging.basicConfig(level=logging.WARNING)
 traces_url, metrics_url = sys.argv[1], sys.argv[2]
-token = json.loads(
+authorization = os.environ.get("OTLP_AUTHORIZATION") or "Bearer " + json.loads(
     subprocess.check_output("az account get-access-token --resource https://monitor.azure.com -o json", shell=True)
 )["accessToken"]
-auth = {"Authorization": f"Bearer {token}"}
+auth = {"Authorization": authorization}
 resource = Resource.create({"service.name": "aw-smoke-test"})
 
 captured = InMemorySpanExporter()

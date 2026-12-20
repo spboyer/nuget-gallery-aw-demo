@@ -33,15 +33,6 @@ max-daily-ai-credits: 100
 imports:
   - shared/azure-monitor-otel.md
 
-# gh-aw only wires workload-identity from the main workflow, not imports.
-observability:
-  otlp:
-    workload-identity:
-      provider: azure
-      azure-tenant-id: ${{ vars.AZURE_TENANT_ID }}
-      azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
-      azure-cloud: public
-
 # Deduplication is deterministic: integrity filtering can hide bodies of
 # bot-authored issues from the agent, so read finding keys here instead.
 steps:

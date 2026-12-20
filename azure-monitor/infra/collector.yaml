@@ -1,0 +1,44 @@
+# OpenTelemetry Collector gateway between gh-aw and Azure Monitor.
+# gh-aw sends OTLP/HTTP with a shared bearer token. The collector forwards to the data collection
+# rule with its managed identity, because the Microsoft tenant rejects GitHub OIDC tokens from
+# repositories outside its enterprises (AADSTS7002381), so workflows cannot federate directly.
+extensions:
+  bearertokenauth/ingest:
+    scheme: Bearer
+    token: ${env:INGEST_TOKEN}
+  azure_auth:
+    managed_identity:
+      client_id: ${env:AZURE_CLIENT_ID}
+    scopes:
+      - https://monitor.azure.com/.default
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+        auth:
+          authenticator: bearertokenauth/ingest
+
+processors:
+  batch: {}
+
+exporters:
+  otlphttp/azuremonitor:
+    traces_endpoint: ${env:TRACES_URL}
+    metrics_endpoint: ${env:METRICS_URL}
+    compression: none
+    auth:
+      authenticator: azure_auth
+
+service:
+  extensions: [bearertokenauth/ingest, azure_auth]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp/azuremonitor]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp/azuremonitor]

@@ -1,14 +1,16 @@
 ---
-# Exports gh-aw traces and metrics to Azure Monitor. Each importing workflow
-# also sets observability.otlp.workload-identity. See azure-monitor/README.md.
+# Exports gh-aw traces and metrics to Azure Monitor through the factory's OpenTelemetry
+# Collector, which forwards them with its managed identity. See azure-monitor/README.md.
 env:
   OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
 
 observability:
   otlp:
     endpoint:
-      url: ${{ vars.AZURE_MONITOR_OTLP_TRACES_URL }}
-      metrics-url: ${{ vars.AZURE_MONITOR_OTLP_METRICS_URL }}
+      url: ${{ vars.AW_OTEL_COLLECTOR_URL }}
+      metrics-url: ${{ vars.AW_OTEL_COLLECTOR_URL }}/v1/metrics
+      headers:
+        Authorization: ${{ secrets.AW_OTEL_AUTHORIZATION }}
     resource-attributes:
       service.namespace: aw-factory
       aw.factory.cycle: ${{ inputs.cycle }}
