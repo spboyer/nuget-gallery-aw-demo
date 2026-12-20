@@ -1,0 +1,29 @@
+OTelSpans
+| extend a = parse_json(Attributes), r = parse_json(ResourceAttributes)
+| extend
+    RunId = coalesce(tostring(a["gh-aw.run.id"]), tostring(r["gh-aw.run.id"]), tostring(r["github.run_id"])),
+    Workflow = coalesce(tostring(a["gh-aw.workflow.name"]), tostring(r["gh-aw.workflow.name"]), ServiceName),
+    Repo = coalesce(tostring(a["gh-aw.repository"]), tostring(r["gh-aw.repository"]), tostring(r["github.repository"])),
+    Ref = tostring(r["github.ref_name"]),
+    Job = coalesce(tostring(a["gh-aw.job.name"]), tostring(r["github.job"])),
+    Cycle = tostring(r["aw.factory.cycle"]),
+    Issue = tostring(r["aw.factory.issue"]),
+    Model = coalesce(tostring(a["gen_ai.response.model"]), tostring(a["gen_ai.request.model"])),
+    Aic = todouble(a["gh-aw.aic"]),
+    InputTokens = tolong(a["gen_ai.usage.input_tokens"]),
+    OutputTokens = tolong(a["gen_ai.usage.output_tokens"]),
+    CacheReadTokens = tolong(a["gen_ai.usage.cache_read.input_tokens"]),
+    Turns = tolong(a["gh-aw.turns"]),
+    AgentConclusion = tostring(a["gh-aw.agent.conclusion"]),
+    Errors = tolong(coalesce(a["gh-aw.error.count"], a["gh-aw.error_count"])),
+    PermissionDenied = tolong(a["gh-aw.permission_denied_count"]),
+    FirewallBlocked = tolong(a["gh-aw.firewall.blocked_requests"]),
+    ToolCalls = tolong(a["gh-aw.mcp.tool_calls"]),
+    FailedToolCalls = tolong(a["gh-aw.mcp.failed_tool_calls"]),
+    OutputTypes = tostring(a["gh-aw.output.item_types"]),
+    BudgetExceeded = tobool(a["gh-aw.max_ai_credits_exceeded"]),
+    ExportErrors = tolong(a["gh-aw.otlp.export_errors"]),
+    EpisodeId = coalesce(tostring(a["gh-aw.episode.id"]), tostring(r["gh-aw.episode.id"])),
+    StartTime = EndTime - totimespan(DurationMs * 1ms)
+| where isnotempty(RunId)
+| extend RunUrl = strcat("https://github.com/", Repo, "/actions/runs/", RunId)

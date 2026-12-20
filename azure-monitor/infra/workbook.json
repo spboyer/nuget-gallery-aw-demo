@@ -1,0 +1,609 @@
+{
+  "version": "Notebook/1.0",
+  "items": [
+    {
+      "type": 1,
+      "content": {
+        "json": "## Agentic Workflow Factory\nWhat the factory is doing, what it costs, and what happened when. Every row is a gh-aw run that exported OpenTelemetry to this workspace."
+      },
+      "name": "header"
+    },
+    {
+      "type": 9,
+      "content": {
+        "version": "KqlParameterItem/1.0",
+        "parameters": [
+          {
+            "id": "time-range",
+            "version": "KqlParameterItem/1.0",
+            "name": "TimeRange",
+            "label": "Time range",
+            "type": 4,
+            "isRequired": true,
+            "value": {
+              "durationMs": 86400000
+            },
+            "typeSettings": {
+              "selectableValues": [
+                {
+                  "durationMs": 3600000
+                },
+                {
+                  "durationMs": 14400000
+                },
+                {
+                  "durationMs": 43200000
+                },
+                {
+                  "durationMs": 86400000
+                },
+                {
+                  "durationMs": 259200000
+                },
+                {
+                  "durationMs": 604800000
+                }
+              ]
+            }
+          }
+        ],
+        "style": "pills",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces"
+      },
+      "name": "parameters"
+    },
+    {
+      "type": 11,
+      "content": {
+        "version": "LinkItem/1.0",
+        "style": "tabs",
+        "links": [
+          {
+            "id": "moving",
+            "cellValue": "tab",
+            "linkTarget": "parameter",
+            "linkLabel": "What's moving",
+            "subTarget": "moving",
+            "style": "link"
+          },
+          {
+            "id": "cost",
+            "cellValue": "tab",
+            "linkTarget": "parameter",
+            "linkLabel": "What it costs",
+            "subTarget": "cost",
+            "style": "link"
+          },
+          {
+            "id": "when",
+            "cellValue": "tab",
+            "linkTarget": "parameter",
+            "linkLabel": "What happened when",
+            "subTarget": "when",
+            "style": "link"
+          },
+          {
+            "id": "attention",
+            "cellValue": "tab",
+            "linkTarget": "parameter",
+            "linkLabel": "Needs attention",
+            "subTarget": "attention",
+            "style": "link"
+          },
+          {
+            "id": "fresh",
+            "cellValue": "tab",
+            "linkTarget": "parameter",
+            "linkLabel": "Is the evidence fresh",
+            "subTarget": "fresh",
+            "style": "link"
+          }
+        ]
+      },
+      "name": "tabs"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    Model = take_anyif(Model, isnotempty(Model)), Conclusion = take_anyif(AgentConclusion, isnotempty(AgentConclusion)),\n    AIC = sum(Aic), InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = sum(Turns), ToolCalls = sum(ToolCalls), Errors = sum(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2)\n| summarize Runs = dcount(RunId), ['Agent runs'] = dcountif(RunId, isnotempty(Model)), ['AI credits'] = round(sum(AIC), 1),\n    ['Tokens (M)'] = round(sum(InputTokens + OutputTokens) / 1e6, 2), ['Not successful'] = countif(isnotempty(Conclusion) and Conclusion != \"success\")\n| evaluate narrow()\n| project Metric = Column, Value = todouble(Value)",
+        "size": 1,
+        "title": "Factory totals",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "tiles",
+        "tileSettings": {
+          "titleContent": {
+            "columnMatch": "Metric",
+            "formatter": 1
+          },
+          "leftContent": {
+            "columnMatch": "Value",
+            "formatter": 12,
+            "formatOptions": {
+              "palette": "auto"
+            },
+            "numberFormat": {
+              "unit": 17,
+              "options": {
+                "maximumSignificantDigits": 4
+              }
+            }
+          },
+          "showBorder": true
+        }
+      },
+      "conditionalVisibility": {
+        "parameterName": "tab",
+        "comparison": "isEqualTo",
+        "value": "moving"
+      },
+      "customWidth": "100",
+      "name": "panel-0"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    Model = take_anyif(Model, isnotempty(Model)), Conclusion = take_anyif(AgentConclusion, isnotempty(AgentConclusion)),\n    AIC = sum(Aic), InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = sum(Turns), ToolCalls = sum(ToolCalls), Errors = sum(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2)\n| project Start, Workflow, Cycle, Issue, Ref, Model, Conclusion, Minutes, AIC, Outputs, RunUrl\n| order by Start desc",
+        "size": 0,
+        "title": "Runs, newest first",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "table",
+        "gridSettings": {
+          "formatters": [
+            {
+              "columnMatch": "RunUrl",
+              "formatter": 7,
+              "formatOptions": {
+                "linkTarget": "Url",
+                "linkLabel": "Run"
+              }
+            },
+            {
+              "columnMatch": "Minutes",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "blue"
+              }
+            },
+            {
+              "columnMatch": "AIC",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "orange"
+              }
+            },
+            {
+              "columnMatch": "Seconds",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "blue"
+              }
+            }
+          ],
+          "filter": true
+        }
+      },
+      "conditionalVisibility": {
+        "parameterName": "tab",
+        "comparison": "isEqualTo",
+        "value": "moving"
+      },
+      "customWidth": "100",
+      "name": "panel-1"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    Model = take_anyif(Model, isnotempty(Model)), Conclusion = take_anyif(AgentConclusion, isnotempty(AgentConclusion)),\n    AIC = sum(Aic), InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = sum(Turns), ToolCalls = sum(ToolCalls), Errors = sum(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2)\n| summarize AIC = round(sum(AIC), 2) by Workflow\n| order by AIC desc",
+        "size": 1,
+        "title": "AI credits by workflow",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "barchart"
+      },
+      "conditionalVisibility": {
+        "parameterName": "tab",
+        "comparison": "isEqualTo",
+        "value": "cost"
+      },
+      "customWidth": "50",
+      "name": "panel-2"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    Model = take_anyif(Model, isnotempty(Model)), Conclusion = take_anyif(AgentConclusion, isnotempty(AgentConclusion)),\n    AIC = sum(Aic), InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = sum(Turns), ToolCalls = sum(ToolCalls), Errors = sum(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2)\n| where isnotempty(Model)\n| summarize AIC = round(sum(AIC), 2) by Model",
+        "size": 1,
+        "title": "AI credits by model",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "piechart"
+      },
+      "conditionalVisibility": {
+        "parameterName": "tab",
+        "comparison": "isEqualTo",
+        "value": "cost"
+      },
+      "customWidth": "50",
+      "name": "panel-3"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    Model = take_anyif(Model, isnotempty(Model)), Conclusion = take_anyif(AgentConclusion, isnotempty(AgentConclusion)),\n    AIC = sum(Aic), InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = sum(Turns), ToolCalls = sum(ToolCalls), Errors = sum(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2)\n| extend Cycle = iff(isempty(Cycle), \"(none)\", Cycle)\n| summarize AIC = round(sum(AIC), 2) by Cycle, Workflow",
+        "size": 1,
+        "title": "AI credits by cycle",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "barchart"
+      },
+      "conditionalVisibility": {
+        "parameterName": "tab",
+        "comparison": "isEqualTo",
+        "value": "cost"
+      },
+      "customWidth": "50",
+      "name": "panel-4"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    Model = take_anyif(Model, isnotempty(Model)), Conclusion = take_anyif(AgentConclusion, isnotempty(AgentConclusion)),\n    AIC = sum(Aic), InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = sum(Turns), ToolCalls = sum(ToolCalls), Errors = sum(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2)\n| where isnotempty(Model)\n| project Start, Workflow, Issue, Model, AIC, InputTokens, OutputTokens, CacheReadTokens, Turns, ToolCalls, Minutes, RunUrl\n| order by Start desc",
+        "size": 0,
+        "title": "Cost per run",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "table",
+        "gridSettings": {
+          "formatters": [
+            {
+              "columnMatch": "RunUrl",
+              "formatter": 7,
+              "formatOptions": {
+                "linkTarget": "Url",
+                "linkLabel": "Run"
+              }
+            },
+            {
+              "columnMatch": "Minutes",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "blue"
+              }
+            },
+            {
+              "columnMatch": "AIC",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "orange"
+              }
+            },
+            {
+              "columnMatch": "Seconds",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "blue"
+              }
+            }
+          ],
+          "filter": true
+        }
+      },
+      "conditionalVisibility": {
+        "parameterName": "tab",
+        "comparison": "isEqualTo",
+        "value": "cost"
+      },
+      "customWidth": "100",
+      "name": "panel-5"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Spans = count() by bin(TimeGenerated, 5m), Workflow",
+        "size": 1,
+        "title": "Agent spans over time",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "timechart"
+      },
+      "conditionalVisibility": {
+        "parameterName": "tab",
+        "comparison": "isEqualTo",
+        "value": "when"
+      },
+      "customWidth": "100",
+      "name": "panel-6"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    Model = take_anyif(Model, isnotempty(Model)), Conclusion = take_anyif(AgentConclusion, isnotempty(AgentConclusion)),\n    AIC = sum(Aic), InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = sum(Turns), ToolCalls = sum(ToolCalls), Errors = sum(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2)\n| project Start, End, Minutes, Workflow, Cycle, Issue, Conclusion, Spans, RunUrl\n| order by Start asc",
+        "size": 0,
+        "title": "Run timeline",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "table",
+        "gridSettings": {
+          "formatters": [
+            {
+              "columnMatch": "RunUrl",
+              "formatter": 7,
+              "formatOptions": {
+                "linkTarget": "Url",
+                "linkLabel": "Run"
+              }
+            },
+            {
+              "columnMatch": "Minutes",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "blue"
+              }
+            },
+            {
+              "columnMatch": "AIC",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "orange"
+              }
+            },
+            {
+              "columnMatch": "Seconds",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "blue"
+              }
+            }
+          ],
+          "filter": true
+        }
+      },
+      "conditionalVisibility": {
+        "parameterName": "tab",
+        "comparison": "isEqualTo",
+        "value": "when"
+      },
+      "customWidth": "100",
+      "name": "panel-7"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| project StartTime, Workflow, Issue, Job, Span = Name, Seconds = round(DurationMs / 1000.0, 1), Success, RunUrl\n| order by StartTime asc",
+        "size": 0,
+        "title": "Job steps inside each run",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "table",
+        "gridSettings": {
+          "formatters": [
+            {
+              "columnMatch": "RunUrl",
+              "formatter": 7,
+              "formatOptions": {
+                "linkTarget": "Url",
+                "linkLabel": "Run"
+              }
+            },
+            {
+              "columnMatch": "Minutes",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "blue"
+              }
+            },
+            {
+              "columnMatch": "AIC",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "orange"
+              }
+            },
+            {
+              "columnMatch": "Seconds",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "blue"
+              }
+            }
+          ],
+          "filter": true
+        }
+      },
+      "conditionalVisibility": {
+        "parameterName": "tab",
+        "comparison": "isEqualTo",
+        "value": "when"
+      },
+      "customWidth": "100",
+      "name": "panel-8"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize Start = min(StartTime), End = max(EndTime),\n    Workflow = take_anyif(Workflow, isnotempty(Workflow)), Ref = take_anyif(Ref, isnotempty(Ref)),\n    Cycle = take_anyif(Cycle, isnotempty(Cycle)), Issue = take_anyif(Issue, isnotempty(Issue)),\n    Model = take_anyif(Model, isnotempty(Model)), Conclusion = take_anyif(AgentConclusion, isnotempty(AgentConclusion)),\n    AIC = sum(Aic), InputTokens = sum(InputTokens), OutputTokens = sum(OutputTokens), CacheReadTokens = sum(CacheReadTokens),\n    Turns = sum(Turns), ToolCalls = sum(ToolCalls), Errors = sum(Errors), Outputs = take_anyif(OutputTypes, isnotempty(OutputTypes)),\n    Spans = count() by RunId, RunUrl\n| extend Minutes = round((End - Start) / 1m, 1), AIC = round(AIC, 2)\n| where isnotempty(Conclusion) and Conclusion != \"success\" or Errors > 0\n| project Start, Workflow, Issue, Conclusion, Errors, AIC, RunUrl\n| order by Start desc",
+        "size": 0,
+        "title": "Runs that did not succeed",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "table",
+        "gridSettings": {
+          "formatters": [
+            {
+              "columnMatch": "RunUrl",
+              "formatter": 7,
+              "formatOptions": {
+                "linkTarget": "Url",
+                "linkLabel": "Run"
+              }
+            },
+            {
+              "columnMatch": "Minutes",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "blue"
+              }
+            },
+            {
+              "columnMatch": "AIC",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "orange"
+              }
+            },
+            {
+              "columnMatch": "Seconds",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "blue"
+              }
+            }
+          ],
+          "filter": true
+        }
+      },
+      "conditionalVisibility": {
+        "parameterName": "tab",
+        "comparison": "isEqualTo",
+        "value": "attention"
+      },
+      "customWidth": "100",
+      "name": "panel-9"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize PermissionDenied = sum(PermissionDenied), FirewallBlocked = sum(FirewallBlocked), FailedToolCalls = sum(FailedToolCalls),\n    BudgetExceeded = countif(BudgetExceeded), ExportErrors = sum(ExportErrors), FailedSpans = countif(Success == false) by Workflow",
+        "size": 0,
+        "title": "Guardrail signals",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "table",
+        "gridSettings": {
+          "formatters": [
+            {
+              "columnMatch": "RunUrl",
+              "formatter": 7,
+              "formatOptions": {
+                "linkTarget": "Url",
+                "linkLabel": "Run"
+              }
+            },
+            {
+              "columnMatch": "Minutes",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "blue"
+              }
+            },
+            {
+              "columnMatch": "AIC",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "orange"
+              }
+            },
+            {
+              "columnMatch": "Seconds",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "blue"
+              }
+            }
+          ],
+          "filter": true
+        }
+      },
+      "conditionalVisibility": {
+        "parameterName": "tab",
+        "comparison": "isEqualTo",
+        "value": "attention"
+      },
+      "customWidth": "100",
+      "name": "panel-10"
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "AwFactorySpans\n| where TimeGenerated {TimeRange}\n| summarize LastSpan = max(TimeGenerated), Runs = dcount(RunId) by Workflow, Ref\n| extend MinutesAgo = round((now() - LastSpan) / 1m, 0)\n| order by LastSpan desc",
+        "size": 0,
+        "title": "Last telemetry per workflow",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "table",
+        "gridSettings": {
+          "formatters": [
+            {
+              "columnMatch": "RunUrl",
+              "formatter": 7,
+              "formatOptions": {
+                "linkTarget": "Url",
+                "linkLabel": "Run"
+              }
+            },
+            {
+              "columnMatch": "Minutes",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "blue"
+              }
+            },
+            {
+              "columnMatch": "AIC",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "orange"
+              }
+            },
+            {
+              "columnMatch": "Seconds",
+              "formatter": 4,
+              "formatOptions": {
+                "palette": "blue"
+              }
+            }
+          ],
+          "filter": true
+        }
+      },
+      "conditionalVisibility": {
+        "parameterName": "tab",
+        "comparison": "isEqualTo",
+        "value": "fresh"
+      },
+      "customWidth": "100",
+      "name": "panel-11"
+    }
+  ],
+  "fallbackResourceIds": [
+    "__WORKSPACE_RESOURCE_ID__"
+  ],
+  "$schema": "https://github.com/Microsoft/Application-Insights-Workbooks/blob/master/schema/workbook.json"
+}

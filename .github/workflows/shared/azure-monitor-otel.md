@@ -11,6 +11,5 @@ observability:
       metrics-url: ${{ vars.AZURE_MONITOR_OTLP_METRICS_URL }}
     resource-attributes:
       service.namespace: aw-factory
-      deployment.environment: ${{ github.ref_name }}
       aw.factory.cycle: ${{ inputs.cycle }}
 ---
